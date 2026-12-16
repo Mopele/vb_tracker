@@ -1,0 +1,9 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Laufzeitdaten (lokale Entwicklung) – niemals einchecken
+data/
+*.tmp
+*.lock

@@ -1,0 +1,12 @@
+{
+  "name": "Volleyball-Tracker",
+  "short_name": "VB-Tracker",
+  "lang": "de",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f5f7",
+  "theme_color": "#1d4ed8",
+  "icons": [{ "src": "/static/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }]
+}

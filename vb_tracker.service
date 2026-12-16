@@ -1,0 +1,13 @@
+[Unit]
+Description=Runs the vb Tracker
+After=network.target
+
+[Unit]
+Description=Updates the Temperature in the database
+
+[Service]
+ExecStart=/home/moritz/vb_tracker/venv/bin/python3  /home/moritz/vb_tracker/app.py
+User=moritz
+
+[Install]
+WantedBy=multi-user.target

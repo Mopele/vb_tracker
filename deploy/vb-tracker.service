@@ -1,0 +1,16 @@
+[Unit]
+Description=Volleyball-Tracker
+After=network.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/vb_tracker
+Environment=VB_DATA_DIR=/var/lib/vb_tracker
+# legt /var/lib/vb_tracker an und überträgt es an User=pi
+StateDirectory=vb_tracker
+# genau ein Worker: wenig RAM; Schreibzugriffe sind zusätzlich per Dateisperre geschützt
+ExecStart=/home/pi/vb_tracker/venv/bin/gunicorn --workers 1 --threads 4 --bind 127.0.0.1:8000 app:app
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

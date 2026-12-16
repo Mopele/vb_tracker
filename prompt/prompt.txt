@@ -1,0 +1,88 @@
+Du bist ein erfahrener Full-Stack-Entwickler. Erstelle eine vollständig lauffähige, bewusst kleine und wartbare Web-App zum Erfassen und Auswerten von Volleyballspielen. Liefere den vollständigen Quellcode aller Dateien, keine Pseudocode-Skizzen. Ich stelle dir zusätzlich eine PDF mit einem beispielhaften Volleyball-Statistikbericht zur Verfügung. Lies sie vor der Umsetzung vollständig, insbesondere die Gesamtübersicht, Satzübersichten, Bewertungsmatrix, Legende und Formeln.
+
+OBERSTE PRIORITÄTEN
+1. Möglichst wenig Code, möglichst wenig Abhängigkeiten und möglichst einfache Bedienung auf einem iPhone während eines laufenden Spiels.
+2. Deployment auf einem Raspberry Pi unter meiner eigenen Domain soll mit wenigen Befehlen funktionieren.
+3. Daten dauerhaft als JSON-Datei auf dem Pi speichern, nicht in einer Datenbank.
+4. Verständlicher, sauber strukturierter Code statt Framework-Overengineering.
+5. Keine unnötigen Funktionen, keine Platzhalter, keine TODOs und keine zusätzlichen Architektur-Schichten.
+
+TECHNIK
+- Frontend: reines HTML, CSS und Vanilla JavaScript, mobile-first, Touch-Bedienung. Keine React/Vue/TypeScript-, Build- oder Node.js-Pflicht.
+- Backend: kleines Python-Flask-Backend für persistentes Speichern und Laden der JSON-Daten. Flask ist hier sinnvoll, weil die Daten zentral auf dem Raspberry Pi liegen sollen.
+- Keine SQL-Datenbank, kein ORM, keine Cloud-Dienste, keine Authentifizierungsplattform, keine unnötigen Bibliotheken.
+- Eine zentrale JSON-Datei im persistenten Datenverzeichnis reicht. Verwende eindeutige IDs für Spiele, Sätze, Spieler und Aktionen. Speichere sicher (temporäre Datei + atomarer Austausch) und verhindere konkurrierende Schreibzugriffe. Keine Datenverluste bei Seitenreload.
+- Die Anwendung soll über HTTPS unter meiner Domain laufen und auf dem iPhone via Safari -> Teilen -> Zum Home-Bildschirm hinzufügen als Web-App nutzbar sein. Ergänze die minimal nötigen PWA-Metadaten (Manifest, Icon, passende Darstellung). Offline-Synchronisation ist NICHT erforderlich; keine komplizierte Service-Worker-Architektur.
+- Backend nur im lokalen Netz/auf localhost betreiben; HTTPS und externe Erreichbarkeit über einen vorhandenen Reverse Proxy (z. B. Caddy). Keine direkte öffentliche Flask-Entwicklungsserver-Freigabe.
+
+FUNKTIONEN UND ABLAUF
+A. Startseite
+- Vorhandene Spiele anzeigen und öffnen.
+- Neues Spiel mit frei wählbarem Namen und optional Datum erstellen.
+- Spieler mit Namen zum Spiel hinzufügen, bearbeiten und entfernen, solange dadurch keine bereits erfassten Aktionen ungültig werden. Spieler werden einmal pro Spiel angelegt und in dessen Sätzen wiederverwendet.
+
+B. Sätze
+- Pro Spiel maximal 5 Sätze.
+- Ein neu angelegter Satz öffnet sich sofort in der Erfassungsansicht.
+- Bereits angelegte Sätze können erneut geöffnet und ausgewertet werden.
+- Satz kann ausdrücklich beendet werden; versehentliches Beenden durch Bestätigung absichern. Ein beendeter Satz ist zunächst schreibgeschützt, kann aber bei Bedarf wieder geöffnet werden.
+
+C. Punkterfassung
+- Jeder neue Satz beginnt bei Punkt 1. Das ist die fortlaufende Nummer des erfassten Ballwechsels, NICHT automatisch der Spielstand.
+- Zeige Punktnummer und alle Spieler als große, gut erreichbare Touch-Schaltflächen.
+- Tippen auf einen Spieler öffnet die Aktionsauswahl für diesen Spieler. Danach Aktionstyp und Ergebnis wählen; Aktion direkt zum aktuellen Punkt hinzufügen.
+- Mehrere Aktionen pro Punkt sind erlaubt, auch mehrere für denselben Spieler, in ihrer tatsächlichen Reihenfolge (z. B. Blockberührung und danach Angriff).
+- Liste die bisher erfassten Aktionen des aktuellen Punkts sichtbar und chronologisch auf.
+- Schaltflächen 'Rückgängig' und 'Wiederholen' beziehen sich auf die zuletzt hinzugefügte bzw. rückgängig gemachte Aktion im aktuellen Punkt. Neue Aktion nach Rückgängig löscht den Redo-Verlauf. Auch nach einem Reload soll der gespeicherte Zustand konsistent sein; eine nur sitzungsbezogene Undo/Redo-Historie ist akzeptabel, sofern klar dokumentiert.
+- Schaltfläche 'Nächster Punkt': aktuellen Punkt speichern und den nächsten mit um 1 erhöhter Punktnummer öffnen. Auch ein Punkt ohne Spieleraktion muss möglich sein.
+- Schaltfläche 'Satz beenden': aktuellen Punkt speichern und Satz abschließen. Verhindere doppelte Speicherung beim schnellen mehrfachen Tippen.
+- Navigation zurück zu Spiel und Auswertung, ohne Eingaben zu verlieren. Nach Reload an der zuletzt offenen Erfassung fortsetzen.
+
+AKTIONEN (Bezeichnungen exakt so im UI)
+- Annahme: Positiv, Fehler, Neutral
+- Abwehr: Abwehrfehler, Abwehrkontakt
+- Block: Blockpunkt, Blockfehler, Blockberührung
+- Zuspiel: Fehler, Fehlerfrei
+- Aufschlag: Ass, Fehler, Normal
+- Angriff: Angriff Ohne Punkt, Mit Punktgewinn, Fehler, geblockt
+
+DATENMODELL
+- Spiele enthalten Metadaten, Spielerliste und bis zu fünf Sätze.
+- Sätze enthalten Status, fortlaufende Punkte und geordnete Aktionslisten.
+- Jede Aktion speichert Spieler-ID, Aktionstyp, Ergebnis und Reihenfolge; optional Zeitstempel.
+- Die Originalereignisse sind die einzige Wahrheit. Statistiken daraus berechnen, nicht separat inkonsistent speichern.
+- Backend validiert alle Eingaben und die Maximalzahl von fünf Sätzen. JSON darf durch fehlerhafte Requests nicht beschädigt werden.
+- Bei leerem Datenbestand startet die App ohne Setup-Schritte mit einer leeren Spielübersicht.
+
+AUSWERTUNG
+- Für einen einzelnen Satz und für das gesamte Spiel.
+- Orientiere dich an der beigefügten PDF: Tabellen pro Spieler und Mannschaftssummen, nach Aufschlag, Annahme, Abwehr, Block, Zuspiel und Angriff; Gesamtanzahlen, Ergebnis-Kategorien, Fehler, erfolgreiche Aktionen, Quoten und Effizienz, soweit mit den tatsächlich erfassten Daten seriös berechenbar.
+- Lies besonders die Bewertungslegende und Formeln in der PDF. Die PDF hat teilweise mehr Bewertungsklassen als meine oben festgelegten Aktionen. Definiere deshalb eine explizite, nachvollziehbare Zuordnung meiner Kategorien zu Kennzahlen. Erfinde keine nicht erfassten Ereignisse und gib keine scheinbar exakten PDF-Kennzahlen aus, wenn die Daten dafür fehlen.
+- Prozentwerte nur bei Nenner > 0; sonst '–'. Die Summen müssen rechnerisch zu den Einzelaktionen passen.
+- Verwende einfache responsive HTML-Tabellen und ggf. sehr einfache CSS-Balken. Keine Chart-Bibliothek, keine komplexen Grafiken.
+- Wichtig: Ein Punkt mit mehreren Spieleraktionen ist nicht automatisch mehrfacher Spielpunkt. Trenne gezählte Aktionen und tatsächlich erzielte Punkte. Da ich bisher keinen Gewinner jedes Ballwechsels erfasse, zeige keinen erfundenen Satzspielstand oder Satzsieger. Wenn die PDF eine solche Kennzahl voraussetzt, weise kurz auf die fehlende Erfassung hin, statt sie zu raten.
+- Keine Rotations-, Feldpositions- oder Angriffsverteilungsanalysen aus der PDF implementieren, weil ich diese Informationen nicht erfasse.
+
+DESIGN
+- Schlicht, modern, gut lesbar, große Touch-Ziele, wenig Tipparbeit, iPhone-Hochformat priorisieren.
+- Deutschsprachige Oberfläche.
+- Aktionskategorien und Ergebnisse klar voneinander unterscheidbar; versehentliche Eingaben einfach korrigierbar.
+- Keine unnötigen Animationen, Menüs, Dialoge oder Design-Frameworks.
+
+DEPLOYMENT AUF RASPBERRY PI
+- Minimaler Projektaufbau (z. B. app.py, requirements.txt, templates/index.html, static/style.css, static/app.js, static/manifest.webmanifest, Icon-Datei, data/).
+- Gib vollständige Befehle für Raspberry Pi OS: Python-venv anlegen, pip-Abhängigkeiten installieren, lokal testen, als systemd-Service dauerhaft starten und Neustart automatisch aktivieren.
+- Nutze für den produktiven Betrieb einen einfachen WSGI-Server (z. B. gunicorn) hinter einem Reverse Proxy. Beispielkonfiguration für Caddy mit Platzhalter MEINE_DOMAIN, ohne eine neue Domain oder bestehende Infrastruktur vorauszusetzen.
+- Erkläre, welche Dateien auf den Pi kopiert werden, wo die JSON-Datei dauerhaft liegt, wie Backups funktionieren und wie Updates ohne Datenverlust eingespielt werden.
+- Gib die kürzeste praktikable Schritt-für-Schritt-Anleitung, ohne Docker, Kubernetes, CI/CD oder Cloud-Abhängigkeiten.
+- Gehe sparsam mit Systemressourcen um; App soll auf einem Raspberry Pi zuverlässig laufen.
+
+LIEFERUNG UND QUALITÄT
+1. Zuerst ein sehr kurzer Architekturüberblick und Projektbaum.
+2. Dann den VOLLSTÄNDIGEN Inhalt jeder notwendigen Datei, direkt kopierbar.
+3. Dann kurze Installations-, Start- und Deployment-Anleitung mit konkreten Befehlen.
+4. Dann knappe Erklärung der Statistik-Zuordnung zur PDF, einschließlich nicht berechenbarer Werte.
+5. Teste bzw. prüfe logisch mindestens: mehrere Aktionen eines Spielers pro Punkt; Undo/Redo; nächster Punkt; Satzende; Satzlimit 5; Reload/Persistenz; Satz- und Spielstatistik; leere Daten; Schutz gegen doppelte Klicks und fehlerhafte Eingaben.
+6. Falls eine kleine fachliche Unklarheit besteht, wähle eine einfache, konservative Lösung, kennzeichne die Annahme kurz und implementiere trotzdem. Stelle nur Fragen, wenn die Umsetzung sonst unmöglich ist.
+
+WICHTIG: Baue kein umfangreiches Volleyball-Verwaltungssystem. Implementiere exakt diesen kleinen Tracker, möglichst einfach, robust und sofort nutzbar. Die PDF dient als Referenz für die AUSWERTUNG, nicht als Aufforderung, alle Funktionen oder Datenfelder der PDF nachzubauen.
