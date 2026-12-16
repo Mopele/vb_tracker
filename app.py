@@ -12,7 +12,9 @@ try:
 except ImportError:  # Windows-Entwicklung
     fcntl = None
 
-# Muss mit ACTIONS in static/stats.js übereinstimmen.
+# Muss mit den Definitionen in static/stats.js übereinstimmen.
+POSITIONS = ("MB", "AA", "Z", "DA", "L")
+SCORE_LEVELS = ("amateur", "club", "elite", "off")
 ACTIONS = {
     "Annahme": ["Positiv", "Fehler", "Neutral"],
     "Abwehr": ["Abwehrfehler", "Abwehrkontakt"],
@@ -104,8 +106,18 @@ def clean_game(g, old):
     date = g.get("date", "")
     if not isinstance(date, str) or (date and not DATE_RE.match(date)):
         raise Invalid("Datum: Format JJJJ-MM-TT")
-    players = [{"id": new_id(p.get("id"), seen), "name": text(p.get("name"), 40, "Spielername")}
-               for p in items(g.get("players"), MAX_PLAYERS, "Spieler")]
+    level = g.get("scoreLevel", "amateur")
+    if level not in SCORE_LEVELS:
+        raise Invalid("Unbekanntes Vergleichsniveau")
+    players = []
+    for p in items(g.get("players"), MAX_PLAYERS, "Spieler"):
+        player = {"id": new_id(p.get("id"), seen), "name": text(p.get("name"), 40, "Spielername")}
+        position = p.get("position", "")
+        if position != "":
+            if position not in POSITIONS:
+                raise Invalid("Unbekannte Spielerposition")
+            player["position"] = position
+        players.append(player)
     player_ids = {p["id"] for p in players}
     old_sets = {s["id"]: s for s in old["sets"]} if old else {}
 
@@ -137,7 +149,8 @@ def clean_game(g, old):
 
     if set(old_sets) - {s["id"] for s in sets}:
         raise Invalid("Sätze dürfen nicht entfernt werden")
-    return {"name": text(g.get("name"), 80, "Spielname"), "date": date, "players": players, "sets": sets}
+    return {"name": text(g.get("name"), 80, "Spielname"), "date": date, "scoreLevel": level,
+            "players": players, "sets": sets}
 
 
 @app.get("/")

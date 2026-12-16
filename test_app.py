@@ -40,6 +40,31 @@ class TrackerTest(unittest.TestCase):
     def test_empty_data(self):
         self.assertEqual(self.client.get("/api/games").json, [])
 
+    def test_positions_and_score_level_can_change_after_closing_set(self):
+        g = self.create()
+        self.assertEqual(g["scoreLevel"], "amateur")
+        self.assertNotIn("position", g["players"][0])
+        g["players"][0]["position"] = "MB"
+        g["sets"][0]["points"][0]["actions"] = [action(1)]
+        g["sets"][0]["status"] = "closed"
+        g = self.put(g).json
+        self.assertEqual(g["players"][0]["position"], "MB")
+
+        g["players"][0]["position"] = "AA"
+        g["scoreLevel"] = "club"
+        self.assertEqual(self.put(g).status_code, 200)
+        stored = self.client.get("/api/games/g1").json
+        self.assertEqual(stored["players"][0]["position"], "AA")
+        self.assertEqual(stored["scoreLevel"], "club")
+        self.assertEqual(stored["sets"], g["sets"])
+        stored["players"][0]["position"] = ""
+        stored["scoreLevel"] = "off"
+        self.assertEqual(self.put(stored).status_code, 200)
+        updated = self.client.get("/api/games/g1").json
+        self.assertNotIn("position", updated["players"][0])
+        self.assertEqual(updated["scoreLevel"], "off")
+        self.assertEqual(updated["sets"], g["sets"])
+
     def test_multiple_actions_same_player_persist_in_order(self):
         g = self.create()
         g["sets"][0]["points"][0]["actions"] = [
@@ -92,6 +117,9 @@ class TrackerTest(unittest.TestCase):
             variant(lambda x: x.update(sets=[])),
             variant(lambda x: x.update(name=" ")),
             variant(lambda x: x.update(date="12.12.2026")),
+            variant(lambda x: x["players"][0].update(position="OH")),
+            variant(lambda x: x["players"][0].update(position=[])),
+            variant(lambda x: x.update(scoreLevel="unknown")),
             variant(lambda x: x["sets"][0]["points"][0]["actions"].append(action(2, result="Super"))),
             variant(lambda x: x["sets"][0]["points"][0]["actions"].append(action(1))),  # doppelte ID
             variant(lambda x: x["sets"][0].update(points=[])),
