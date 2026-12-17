@@ -241,6 +241,7 @@ function renderSet(set) {
       <button data-do="redo" ${(redo[point.id] || []).length ? '' : 'disabled'}>↷ Wiederholen</button>
     </div>
     <button class="primary big wide" data-do="nextPoint">Nächster Punkt →</button>
+    <button class="wide" data-do="deleteLastPoint" ${set.points.length > 1 ? '' : 'disabled'}>🗑 Letzten Ballwechsel löschen</button>
     <button class="danger wide" data-do="endSet">Satz beenden</button>`;
   $main.innerHTML = html;
 }
@@ -723,6 +724,22 @@ const actions = {
   },
   endSet() {
     askPointWinner(true);
+  },
+  // Entfernt den zuletzt abgeschlossenen Ballwechsel; der laufende Punkt bleibt erhalten.
+  async deleteLastPoint() {
+    const set = currentSet();
+    if (set.points.length < 2) return;
+    const last = set.points[set.points.length - 2];
+    const no = set.points.length - 1;
+    const summary = [
+      last.won === undefined ? '' : last.won ? 'Punkt für Wir' : 'Punkt für Gegner',
+      last.actions.map((a) => `${playerById(a.player)?.name ?? '?'} – ${a.type}: ${resultLabel(a.type, a.result)}`).join('\n'),
+    ].filter(Boolean).join('\n');
+    if (!confirm(`Ballwechsel ${no} löschen?${summary ? `\n\n${summary}` : ''}`)) return;
+    if (await update((g) => {
+      const draft = currentSet(g);
+      draft.points = draft.points.filter((p) => p.id !== last.id);
+    })) delete redo[last.id];
   },
   // Druckdialog des Browsers; dort "Als PDF sichern". Der Titel wird als Dateiname vorgeschlagen.
   pdf({ name }) {
