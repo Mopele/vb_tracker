@@ -6,7 +6,7 @@ Kleine Web-App zum Erfassen und Auswerten von Volleyballspielen auf dem iPhone. 
 
 - **Backend** ([app.py](app.py)): Es gibt drei JSON-Endpunkte: `GET /api/games`, `GET /api/games/<id>` und `PUT /api/games/<id>`. Der Client sendet immer das ganze Spiel. Der Server prüft alles und speichert dann atomar: erst in eine temporäre Datei, dann `fsync` und `os.replace`. Eine Datei-Sperre verhindert gleichzeitige Schreibzugriffe.
 - **Konfliktschutz**: Jedes Spiel hat einen Zähler `rev`. Ein Speichern mit veralteter `rev` wird mit 409 abgelehnt. Das verhindert doppelte Speicherungen durch schnelles Mehrfachtippen und gegenseitiges Überschreiben bei zwei Geräten.
-- **Frontend** ([static/](static)): Das Routing läuft über den URL-Hash (`#/g/<spiel>/s/<satz>`). Nach einem Reload oder einem Start vom Home-Bildschirm öffnet sich die zuletzt genutzte Ansicht wieder. [stats.js](static/stats.js) berechnet die Statistik aus den Aktionen, die Scores zusätzlich anhand von Position und Vergleichsniveau. Es werden keine Kennzahlen gespeichert.
+- **Frontend** ([static/](static)): Das Routing läuft über den URL-Hash (`#/g/<spiel>/s/<satz>`). Nach einem Reload oder einem Start vom Home-Bildschirm öffnet sich die zuletzt genutzte Ansicht wieder. [stats.js](static/stats.js) berechnet den Spielstand aus den Punktgewinnern und die Bewertungen aus den Aktionen, der Position und dem Vergleichsniveau. Für die Startseite liefert `GET /api/games` das Vergleichsniveau und nach Typ und Ergebnis zusammengefasste Aktionen (`actionCounts`). Es werden keine Kennzahlen gespeichert.
 
 ```
 vb_tracker/
@@ -32,7 +32,7 @@ vb_tracker/
 {"games": [{"id": "…", "rev": 3, "name": "TSG – SC", "date": "2026-12-12",
   "scoreLevel": "amateur", "players": [{"id": "…", "name": "Luka", "position": "AA"}],
   "sets": [{"id": "…", "status": "open|closed",
-    "points": [{"id": "…", "actions": [
+    "points": [{"id": "…", "won": true, "actions": [
       {"id": "…", "player": "<Spieler-ID>", "type": "Angriff", "result": "Mit Punktgewinn", "ts": 1765540000000}]}]}]}]}
 ```
 
@@ -42,6 +42,7 @@ Die Reihenfolge der Sätze, Punkte und Aktionen ist die Reihenfolge in den Liste
 
 - maximal 5 Sätze
 - jeder Satz hat mindestens Punkt 1
+- optionales `won` pro Ballwechsel: `true` = eigener Punkt, `false` = Punkt für den Gegner. Bei laufenden Ballwechseln und in älteren Spielen kann das Feld fehlen.
 - optionale Spielerposition `MB`, `AA`, `Z`, `L` oder `DA`; eine leere Auswahl entfernt die Position
 - Vergleichsniveau `scoreLevel`: `amateur` (Standard, auch bei alten Spielen), `club`, `elite` oder `off` (kein Score)
 - nur bekannte Aktionstypen und Ergebnisse
@@ -130,23 +131,29 @@ Ressourcen: Es laufen ein gunicorn-Worker mit 4 Threads, etwa 30–40 MB RAM. Ke
 
 Die obere Navigationsleiste bleibt beim Scrollen sichtbar. Links führt **Home** zur Startseite, rechts öffnen die drei neuesten Spiele nach Spieldatum direkt die jeweilige Spielansicht. Bei gleichem Datum steht das zuletzt angelegte Spiel zuerst. Spiele ohne Datum folgen nach den datierten Spielen.
 
-1. **Startseite**: Spiel mit Name und optionalem Datum anlegen oder ein vorhandenes öffnen.
+1. **Startseite**: Spiel mit Name und optionalem Datum anlegen oder ein vorhandenes öffnen. Bei aktivem Vergleichsniveau steht ab der ersten Aktion neben dem Spiel derselbe Mannschafts-Score (1–100) wie in der Spielauswertung.
 2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen und auswerten.
 3. **Erfassung**:
    - Tippe auf einen Spieler. Dann öffnen sich alle sechs Kategorien mit ihren Ergebnissen. Ein Tipp auf ein Ergebnis fügt die Aktion sofort zum aktuellen Punkt hinzu.
-   - Die Farben zeigen die Bewertung: grün = gut, rot = Fehler, grau = neutral. Bei der Annahme: Perfekt | Positiv | Fehler. Beim Angriff: Mit Punktgewinn | Angriff Ohne Punkt | geblockt | Fehler.
+   - Die Farben zeigen die Bewertung: grün = gut, rot = Fehler, grau = neutral. Bei der Annahme: Perfekt | Positiv | Neutral | Fehler. Beim Angriff: Mit Punktgewinn | Angriff Ohne Punkt | geblockt | Fehler.
+   - Beim Zuspiel: Blockfrei | Fehlerfrei | Fehler. Nur wenn das Zuspiel selbst unmittelbar den Punkt kostet, wählst du Fehler. Ein späterer Angriffsfehler ist kein Zuspielfehler.
    - **Rückgängig** und **Wiederholen** wirken nur auf die Aktionen des aktuellen Punkts.
-   - **Nächster Punkt** funktioniert auch ohne Aktion.
-   - **Satz beenden** fragt vorher nach. Ein beendeter Satz zeigt seinen Verlauf schreibgeschützt und kann wieder geöffnet werden.
+   - **Nächster Punkt** fragt „Punkt gewonnen?“. **Ja** gibt uns einen Punkt, **Nein** dem Gegner, auch ohne erfasste Spieleraktion. **Abbrechen** lässt den Ballwechsel offen. Erst nach der Auswahl wird der Punktgewinner zusammen mit dem nächsten Eingabeplatz gespeichert.
+   - **Satz beenden** fragt ebenfalls nach dem letzten Punktgewinner. Ist der nächste Punkt schon geöffnet, aber noch leer, kannst du **Ohne weiteren Punkt beenden** wählen. Der beendete Satz zeigt den Verlauf schreibgeschützt. Nach dem Wiederöffnen kannst du den letzten Punkt bestätigen oder korrigieren, ohne ihn doppelt zu zählen.
 
 Jede Aktion wird sofort gespeichert. Ein Reload verliert nichts.
 
 4. **Auswertung**: Die Übersicht für Spiel und Satz verwendet die Spaltengruppen der [PDF-Vorlage](prompt/example_analysis.pdf). Auf dem Handy seitlich scrollen; die Spielernamen bleiben mit ihrer Position einzeilig sichtbar. Bei Platzmangel wird nur der Name gekürzt. Antippen öffnet den Spielerverlauf mit dem vollständigen Namen.
    - **Zurück** führt aus einer Satzauswertung wieder zu „Gesamtes Spiel“, wenn du den Satz dort ausgewählt hast. Öffnest du die Auswertung aus der Satzerfassung, kommst du wieder zur Erfassung.
-   - „Weitere Kennzahlen“ zeigt vier Diagramme: Punkte minus Fehler, Annahme (`pos%` und `prf%`), Aufschlagfehlerquote (Fehler / alle erfassten Aufschläge einschließlich Normal und Ass) und Abwehr (`pos%`). Bei „Gesamtes Spiel“ laufen alle Ballwechsel fortlaufend über die Satzgrenzen hinweg. Weiße und graue Bereiche markieren die Sätze entsprechend ihrer Länge. Bei Auswahl eines Satzes beginnt die Berechnung mit dessen erstem Ballwechsel. Quoten werden ab der ersten passenden Aktion kumuliert. Ohne neue Aktion bleibt der Wert unverändert.
+   - **Spielstand (Wir : Gegner)**: Die Übersicht zeigt die Punkte pro Satz und insgesamt sowie die gewonnenen, beendeten Sätze. Unter „Weitere Kennzahlen“ zeigen zwei Linien die tatsächlichen Punkte: Wir (blau) und Gegner (orange gestrichelt). Im gesamten Spiel werden sie über alle Sätze addiert, im einzelnen Satz beginnen sie bei 0:0. Das funktioniert auch ohne Spieleraktionen und bei „Kein Score“.
+   - Fehlt für einen abgeschlossenen Ballwechsel der Punktgewinner, ist der betreffende Spielstand unbekannt (`–`). Für diesen Zeitraum wird keine Spielstandskurve gezeichnet. Die Aktionsstatistik bleibt verfügbar.
+   - **P-F** zeigt für Mannschaft und Spieler die laufende Bilanz als einzelne Linie: direkte Punkte minus Fehler. Sie startet bei 0 und kann unter die Nulllinie fallen. Neutrale Aktionen verändern die Bilanz nicht.
+   - **Gestapelte Diagramme**: Unter „Weitere Kennzahlen“ und im Spielerverlauf gibt es jeweils einen Schalter. **Ein** (Standard) zeigt gestapelte Flächen, **Aus** die Quoten aller erfassten Kategorien als Linien. Spielstand und P-F bleiben Linien. Der Browser merkt sich die Auswahl für Mannschaft und Spieler getrennt auf dem Gerät. Sie gilt jeweils für das gesamte Spiel und die einzelnen Sätze, auch beim PDF-Export.
+   - **Gestapelte Flächen** für Mannschaft und Spieler zeigen die bisherigen Anteile je Aktionskategorie. Jeder Stapel ergibt 100 %. Grün = positiv, Grau = neutral, Rot = Fehler. Bei Annahme und Zuspiel ist Dunkelgrün (perfekt bzw. blockfrei) Teil von `pos%`, wird aber nur einmal gestapelt. Die Abwehr hat nur Kontakt und Fehler.
+   - Die Anteile beginnen mit dem ersten Kontakt der jeweiligen Art und bleiben ohne weitere Kontakte unverändert. Gestrichelte senkrechte Linien markieren die Satzgrenzen. Die Legende zeigt die Anteile am Ende des gewählten Zeitraums. Sie werden über die Grenzen der Farbflächen gerundet, damit ihre Summe 100 % bleibt.
 5. **Spielerverlauf**: Ein Tipp auf einen Namen zeigt zuerst das gesamte Spiel. Die Kurven laufen über alle Ballwechsel ohne Neustart an Satzgrenzen. Darunter lassen sich mehrere Sätze unabhängig auf- und zuklappen. Im einzelnen Satz beginnen alle Werte wieder bei null, Quoten erst mit dem ersten Kontakt.
    - Die Ansicht zeigt die persönliche Punktebilanz (`P-F`) sowie Positivität und Effizienz wie in der Mannschaftsauswertung. Diagramme ohne passende Kontakte im jeweiligen Zeitraum entfallen.
-   - Die Kurven zeigen Annahme (`pos%`, `prf%`, mit markierten Kontakten), Aufschlagfehlerquote, Angriff und Block (je `pt%` und `Eff%`), Abwehr und Zuspiel (je `pos%`). Bei Angriff und Block ist `pt%` die Zahl der direkten Punkte geteilt durch alle Kontakte der jeweiligen Art. Bei Mittelblockern entfällt nur die persönliche Abwehrkurve. Ihre Abwehraktionen zählen weiterhin in Statistik und Score.
+   - Die Kurven zeigen Annahme und Zuspiel (je `pos%` und `prf%`, bei Annahme mit markierten Kontakten), Aufschlagfehlerquote, Angriff und Block (je `pt%` und `Eff%`) sowie Abwehr (`pos%`). Bei Angriff und Block ist `pt%` die Zahl der direkten Punkte geteilt durch alle Kontakte der jeweiligen Art. Bei Mittelblockern entfällt nur die persönliche Abwehrkurve. Ihre Abwehraktionen zählen weiterhin in Statistik und Score.
    - Im aufgeklappten Satz zeigen Balken Punkte (grün) und Fehler (rot) in Abschnitten von fünf Ballwechseln. Der letzte Abschnitt kann kürzer sein. `err%` bezieht sich auf alle Aktionen dieses Spielers im Abschnitt, nicht auf die Zahl der Ballwechsel. Abschnitt antippen, um die einzelnen Aktionen mit Ballwechselnummer zu sehen.
 6. **PDF-Export**: In jeder Auswertung (Satz oder ganzes Spiel) gibt es „Als PDF exportieren“. Der Button öffnet den Druckdialog des Browsers mit einer eigenen Drucklayout-Ansicht (A4, ohne Navigation und Buttons). Der Dateiname wird aus Spiel und Satz vorgeschlagen. Eine Bibliothek ist dafür nicht nötig.
    - **iPhone**: Drucken → oben auf „Teilen“ → „In Dateien sichern“.
@@ -156,9 +163,9 @@ Jede Aktion wird sofort gespeichert. Ein Reload verliert nichts.
 
 Die Anzeige im Spielerverlauf bewertet alle Aktionen des Spielers über das gesamte Spiel. Die Spielauswertung bewertet die **gesammelten Mannschaftsaktionen**, nicht den Durchschnitt der Spielerscores. **50** entspricht dem Richtwert für die erfasste Mischung an Kontakten. Ohne Aktionen gibt es keine Bewertung. Auch beim Import zählen alle vorhandenen Kontakte: Wer nur Fehler und keine normalen Aufschläge oder fehlerfreien Zuspiele einträgt, verzerrt den Score.
 
-Dies ist ein eigenes Vergleichsmodell, **kein offizielles Rating, Spielstand oder Maß für die Siegchance**. Die Daten enthalten keine Gegneraktionen oder Ballwechselgewinner. Als Standard gilt **Herren – Amateur / unterste Liga** (80 % der Referenz), daneben gibt es Verein / fortgeschritten (90 %) und Spitzenniveau (100 %). Die Abstufungen sind Modellannahmen, keine gemessenen Normwerte deutscher Amateurklassen. Die Berechnung läuft lokal, ohne Netzabfrage oder Versand von Spieldaten.
+Dies ist ein eigenes Vergleichsmodell, **kein offizielles Rating, Spielstand oder Maß für die Siegchance**. Die Punktgewinner beeinflussen diese Bewertung nicht. Als Standard gilt **Herren – Amateur / unterste Liga** (80 % der Referenz), daneben gibt es Verein / fortgeschritten (90 %) und Spitzenniveau (100 %). Die Abstufungen sind Modellannahmen, keine gemessenen Normwerte deutscher Amateurklassen. Die Berechnung läuft lokal, ohne Netzabfrage oder Versand von Spieldaten.
 
-- **Kontaktwert**: 1 für Ass, Angriffspunkt, Blockpunkt, perfekte Annahme, Abwehrkontakt oder fehlerfreies Zuspiel. 0,5 für normalen Aufschlag, Angriff ohne Punkt, Blockberührung oder positive Annahme. 0 für Fehler und geblockte Angriffe. Ein Zuspielfehler beeinflusst die Qualität, nicht `P-F`.
+- **Kontaktwert**: 1 für Ass, Angriffspunkt, Blockpunkt, perfekte Annahme, Abwehrkontakt sowie blockfreies oder fehlerfreies Zuspiel. 0,5 für normalen Aufschlag, Angriff ohne Punkt, Blockberührung oder positive Annahme. 0 für neutrale Annahmen, Fehler und geblockte Angriffe.
 - **Gewichte**: Die folgenden Schwerpunkte stehen direkt neben dem Score und zählen doppelt, alle anderen Kontakte einfach. Ohne Position zählt jeder Kontakt einfach. Für Kategorien außerhalb des Schwerpunkts gelten die allgemeinen Referenzen.
 
 | Profil | Referenz des Kontaktwerts vor Niveauanpassung |
@@ -185,7 +192,7 @@ Dies ist ein eigenes Vergleichsmodell, **kein offizielles Rating, Spielstand ode
 |---|---|
 | Punkte | pt · err · P-F |
 | Aufschlag | tot · err · pt |
-| Annahme | tot · err · prf% · pos% |
+| Annahme | tot · err · neu · prf% · pos% |
 | Angriff | tot · err · blo · pt · pt% · Eff% |
 | Abwehr | tot · err · pos% |
 | Block | tot · err · pt |
@@ -197,27 +204,29 @@ Die Vorlage bewertet mit `++ + - / =` (`=` = Fehler, `/` beim Angriff = geblockt
 | Meine Kategorie | PDF-Klasse | Kennzahlen in der App |
 |---|---|---|
 | Aufschlag: Ass / Fehler / Normal | `++` / `=` / `+ - /` (nicht unterscheidbar) | pt, err, Fehlerquote, **Eff. = (Ass − Fehler) / Ges.** wie in der PDF |
-| Annahme: Perfekt / Positiv / Fehler | `++` / `+` / `=` | **pos% = (Perfekt + Positiv) / tot**, **prf% = Perfekt / tot**, **Eff. = (Perfekt + Positiv − Fehler) / tot** |
+| Annahme: Perfekt / Positiv / Neutral / Fehler | `++` / `+` / `- /` / `=` | neu = Neutral, **pos% = (Perfekt + Positiv) / tot**, **prf% = Perfekt / tot**, **Eff. = (Perfekt + Positiv − Fehler) / tot** |
 | Angriff: Mit Punktgewinn / Fehler / geblockt / Angriff Ohne Punkt | `++` / `=` / `/` / `+ -` | **Pkt. % = Punkt / Ges.**, **Eff. = (Punkt − Fehler) / Ges.** wie in der PDF |
 | Abwehr: Abwehrfehler / Abwehrkontakt | `=` / `++ + - /` | tot, err, **pos% = (tot − err) / tot**, **Eff. = (Abwehrkontakte − Abwehrfehler) / tot** |
 | Block: Blockpunkt / Blockfehler / Blockberührung | `++` / `=` / Rest | pt, err, **pt% = Blockpunkte / tot**, **Eff. = (Punkt − Fehler) / Ges.** |
-| Zuspiel: Fehler / Fehlerfrei | eigene Qualitätsbewertung | tot, err, **pos% = Fehlerfrei / tot** |
+| Zuspiel: Blockfrei / Fehlerfrei / Fehler | eigene Bewertung | tot, Blockfrei, Fehlerfrei, err, **prf% = Blockfrei / tot**, **pos% = (Blockfrei + Fehlerfrei) / tot** |
 
 Im Balkendiagramm „Effizienz“ zählen bei der Annahme wie in der PDF perfekte und positive Annahmen als Erfolg. Bei der Abwehr unterscheidet die App nur Kontakt und Fehler. Sie wertet deshalb jeden fehlerfreien Kontakt als Erfolg, während die PDF dafür nur `++` und `+` zählt.
 
-Für die Kompatibilität mit bestehenden Spielen bleiben die Annahme-Codes im JSON unverändert: `Positiv` steht für **Perfekt**, `Neutral` für **Positiv**, `Fehler` für **Fehler**. Erfassung, Verlauf und Auswertung verwenden dieselbe Zuordnung.
+Bei Annahme und Zuspiel enthält `pos%` immer `prf%`. Beispiel: Je eine perfekte, positive, neutrale und fehlerhafte Annahme ergeben 25 % perfekt und 50 % positiv. Neutral zählt zur Gesamtzahl, aber weder als Erfolg noch als Fehler.
+
+Für die Kompatibilität mit bestehenden Spielen bleiben die bisherigen Annahme-Codes im JSON unverändert: `Positiv` steht für **Perfekt**, `Neutral` für **Positiv**, `Fehler` für **Fehler**. Der neue Code `Spielbar` steht für **Neutral**. Erfassung, Verlauf und Auswertung verwenden dieselbe Zuordnung.
 
 - **Punkte (pt)** = Ass + Mit Punktgewinn + Blockpunkt.
-- **Fehler unter Punkte (err)** = Annahme-, Aufschlag-, Angriffs-, Abwehr- und Blockfehler sowie „geblockt“.
+- **Fehler unter Punkte (err)** = Annahme-, Zuspiel-, Aufschlag-, Angriffs-, Abwehr- und Blockfehler sowie „geblockt“.
 - **P−F** = Punkte − Fehler. Die Haupttabelle ist pro Satz und für das gesamte Spiel absteigend nach P−F sortiert. Bei Gleichstand bleibt die Reihenfolge der Spielerliste erhalten.
 
 Die Werte zählen Aktionen und sind kein Spielstand: Mehrere Aktionen in einem Ballwechsel bleiben mehrere Aktionen, und Gegnerfehler werden nicht erfasst.
 
-**Zuspiel**: Die Tabelle zeigt nur Spieler mit erfassten Zuspielen im ausgewählten Zeitraum. `tot` = Fehler + Fehlerfrei. Ein Zuspielfehler ist kein Punktverlust und geht weder in `err` der Punktespalte noch in die Punktebilanz oder die roten Balken des Spielerverlaufs ein. Beim Block umfasst `tot` Blockpunkte, Blockfehler und Blockberührungen.
+**Zuspiel**: Die Tabelle zeigt nur Spieler mit erfassten Zuspielen im ausgewählten Zeitraum. `tot` = Blockfrei + Fehlerfrei + Fehler. Auch in älteren Spielen zählen Zuspielfehler als direkter Punktverlust in `err`, `P-F` und den roten Balken des Spielerverlaufs. Beim Block umfasst `tot` Blockpunkte, Blockfehler und Blockberührungen.
 
 Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und stimmt deshalb immer mit deren Summe überein. Prozente werden gerundet. Ist der Nenner 0, erscheint „–“.
 
-**Nicht berechnet, weil nicht erfasst**: Spielstand, Satzergebnis, Satz- oder Spielsieger, Dauer, Notizen und „Allgemein“-Punkte bzw. -Fehler. Ebenso nicht berechnet:
+**Nicht berechnet**: automatisches Spielende, Dauer, Notizen und „Allgemein“-Punkte bzw. -Fehler. Ebenso nicht berechnet:
 - Positivität von Aufschlag, Angriff und Block (braucht die Trennung von `+` und `-`)
 - Effizienz des Zuspiels
 - Rotationen, Feldpositionen innerhalb eines Ballwechsels und Angriffsverteilungen
@@ -225,7 +234,7 @@ Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und sti
 ## Annahmen (konservativ gewählt)
 
 - Undo/Redo: „Rückgängig“ entfernt die letzte Aktion des aktuellen Punkts aus den gespeicherten Daten. Der Redo-Verlauf gilt nur für die laufende Browser-Sitzung und den aktuellen Punkt. Nach einem Reload oder „Nächster Punkt“ ist er leer. Rückgängig wirkt nicht über die Punktgrenze hinweg.
-- „Satz beenden“ behält den aktuellen Punkt, auch wenn er leer ist (Ballwechsel ohne Aktion).
+- Der leere Eingabeplatz nach „Nächster Punkt“ zählt noch nicht als Ballwechsel. Sobald Aktionen erfasst sind, zählen sie für die Aktionsstatistik. Der Spielstand ändert sich erst mit Ja oder Nein.
 - „Nächster Punkt“ ignoriert einen erneuten Tipp innerhalb von 1 Sekunde (Doppeltipp-Schutz). Zusätzlich lehnt der Server veraltete Revisionen ab.
 - Mehrere Sätze dürfen gleichzeitig offen sein. Satz- und Spiellöschen gibt es bewusst nicht. Bei Bedarf bearbeitest du dafür die JSON-Datei, während der Dienst gestoppt ist.
 - Die Aktionsdefinitionen stehen in [app.py](app.py) (Validierung) und [static/stats.js](static/stats.js) (Oberfläche). Wer sie ändert, muss beide Stellen anpassen.
@@ -234,8 +243,11 @@ Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und sti
 
 - **Automatisch** ([test_app.py](test_app.py)):
   - leere Daten
+  - gruppierte Aktionszahlen für den Home-Score und Abschalten der Bewertung
+  - Punktgewinner speichern, ungültige Werte ablehnen, Schreibschutz beendeter Sätze
   - Position und Vergleichsniveau nach Satzende ändern, Position zurücksetzen
   - mehrere Aktionen desselben Spielers pro Punkt in richtiger Reihenfolge
+  - alle Annahme- und Zuspielergebnisse speichern und wieder laden
   - doppelte bzw. veraltete Requests (409)
   - Satzlimit 5
   - Schreibschutz beendeter Sätze und Wiederöffnen
@@ -245,10 +257,13 @@ Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und sti
 - **Im Browser** (iPhone-Viewport 390×844):
   - Spiel und Spieler anlegen
   - Positionen und Vergleichsniveau auswählen und nach einem Reload ändern, Spieler- und Spiel-Score prüfen
+  - Home-Score mit der Spielauswertung vergleichen und bei „Kein Score“ ausblenden
   - Blockberührung + Angriff desselben Spielers in einem Punkt
   - Undo/Redo
   - Doppeltipp auf „Nächster Punkt“ erzeugt nur einen Punkt
   - Reload setzt am selben Punkt mit denselben Aktionen fort
-  - Satz beenden (mit Bestätigung), Verlauf, Wiederöffnen
+  - Punktgewinn Ja/Nein und Abbrechen, Satz mit oder ohne weiteren Punkt beenden, Wiederöffnen
   - 5 Sätze, danach kein weiterer Satz möglich
   - Satz- und Spielauswertung (Summen, Verlauf, Annahmen und Zuspiel)
+  - Spielstand über mehrere Sätze, fehlende Punktgewinner in älteren Spielen, gestapelte Prozentflächen
+  - Diagrammwechsel für Mannschaft und Spieler, getrennte Einstellungen nach einem Reload

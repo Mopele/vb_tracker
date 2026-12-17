@@ -64,6 +64,9 @@ body.busy button, body.busy select { pointer-events: none; opacity: .6; }
 }
 .row .item { margin: 0; }
 .item span { color: #6b7280; font-size: .9rem; }
+.home-game { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.home-game .home-score { white-space: nowrap; padding: 5px 9px; border-radius: 8px; background: #eff6ff; color: #1e40af; }
+.home-score strong { font-size: 1.2rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .score-level { display: grid; gap: 6px; margin-top: 18px; }
 .player-edit { display: grid; grid-template-columns: minmax(0, 1fr) 240px 118px; }
@@ -100,6 +103,11 @@ body.busy button, body.busy select { pointer-events: none; opacity: .6; }
 ol.actions { background: #fff; border-radius: 10px; border: 1px solid #e5e7eb; margin: 12px 0; padding: 8px 12px 8px 36px; min-height: 48px; }
 ol.actions li { padding: 3px 0; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.winner-dialog { width: min(92%, 350px); border: 0; border-radius: 14px; padding: 20px; text-align: center; color: inherit; }
+.winner-dialog::backdrop { background: rgb(15 23 42 / 50%); }
+.winner-dialog h2 { margin: 8px 0 16px; }
+.winner-dialog .grid2 { margin: 0; }
+.winner-dialog .grid2 button { font-size: 1.2rem; font-weight: 600; min-height: 60px; }
 .notice { background: #fef3c7; border-radius: 10px; padding: 10px 12px; }
 .log { background: #fff; border-radius: 8px; padding: 6px 10px; margin: 4px 0; font-size: .9rem; }
 
@@ -108,7 +116,7 @@ ol.actions li { padding: 3px 0; }
 .report .chips { margin: 12px 0; }
 .chips [aria-current] { background: #1d4ed8; color: #fff; }
 .report header, .breakdown { display: grid; gap: 12px; align-items: start; margin: 14px 0; }
-.report header { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: stretch; }
+.report header { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
 .report header > div:first-child { display: flex; flex-direction: column; }
 .report h1 { margin-top: 0; }
 .scroll, .report dl, .plot { background: #fff; border-radius: 8px; border: var(--line); overflow: hidden; }
@@ -151,8 +159,29 @@ summary { cursor: pointer; padding: 12px 0; }
 .gauge .scale { font-size: 14px; fill: #475569; }
 .metrics summary { font-weight: 700; font-size: 1.15rem; }
 .metrics .legend { margin-top: 0; }
+.chart-switch {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 48px; margin-bottom: 6px;
+  font-size: .95rem; font-weight: 600; cursor: pointer;
+}
+.chart-switch input {
+  appearance: none; -webkit-appearance: none; flex: none; width: 51px; height: 31px; min-height: 0;
+  margin: 0; padding: 2px; border: 0; border-radius: 16px; background: #939ba7; cursor: pointer;
+  transition: background-color .18s ease;
+}
+.chart-switch input::before {
+  content: ""; display: block; width: 27px; height: 27px; border-radius: 50%; background: white;
+  box-shadow: 0 1px 4px #0004; transition: transform .18s ease;
+}
+.chart-switch input:checked { background: #34c759; }
+.chart-switch input:checked::before { transform: translateX(20px); }
+.chart-switch input:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
+.chart-switch span { min-width: 2em; font-size: .85rem; color: #475569; }
+.chart-switch span::after { content: "Aus"; }
+.chart-switch input:checked + span::after { content: "Ein"; color: #15803d; }
+@media (prefers-reduced-motion: reduce) {
+  .chart-switch input, .chart-switch input::before { transition: none; }
+}
 .curves { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 12px 0; }
-.team-trends { break-inside: avoid; }
 .team-trends h3 { font-size: 1rem; margin: 16px 0 0; }
 .team-trends .curves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .curve { background: white; border: 1px solid #cbd5e1; border-radius: 8px; break-inside: avoid; }
@@ -160,8 +189,10 @@ summary { cursor: pointer; padding: 12px 0; }
 .curve figcaption { display: flex; flex-wrap: wrap; gap: 8px; font-size: .95rem; padding: 8px 12px; }
 .curve strong { color: #1d4ed8; margin-left: auto; }
 .curve strong + strong { color: #b45309; margin-left: 0; border-bottom: 2px dashed; }
-.curve .muted { padding: 0 12px; }
 .curve svg { display: block; width: 100%; font: 11px sans-serif; fill: #475569; }
+.curve-key { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px 10px; color: #374151; font-size: .78rem; }
+.curve-key span { display: inline-flex; align-items: center; gap: 4px; }
+.curve-key i { width: .8em; height: .8em; border-radius: 2px; }
 @media screen and (max-width: 940px) {
   .breakdown { grid-template-columns: 1fr 1fr; }
   .breakdown .scroll, .player-summary dl, .player-summary figure:only-of-type { grid-column: 1 / -1; }
@@ -235,5 +266,6 @@ summary { cursor: pointer; padding: 12px 0; }
   .curves { gap: 6px; margin: 6px 0; }
   .team-trends h3 { font-size: 9pt; margin: 4px 0; }
   .curve figcaption { font-size: 8pt; padding: 2px 6px; }
+  .curve-key { font-size: 7pt; padding: 2px 6px 4px; gap: 2px 6px; }
   .curve svg { height: 98px; }
 }

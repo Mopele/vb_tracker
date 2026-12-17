@@ -1,20 +1,19 @@
 // Aktionsdefinitionen und Statistik. Muss mit ACTIONS in app.py übereinstimmen.
 const ACTIONS = {
-  Annahme: ['Positiv', 'Fehler', 'Neutral'],
+  Annahme: ['Positiv', 'Neutral', 'Spielbar', 'Fehler'],
   Abwehr: ['Abwehrfehler', 'Abwehrkontakt'],
   Block: ['Blockpunkt', 'Blockfehler', 'Blockberührung'],
-  Zuspiel: ['Fehler', 'Fehlerfrei'],
+  Zuspiel: ['Blockfrei', 'Fehlerfrei', 'Fehler'],
   Aufschlag: ['Ass', 'Fehler', 'Normal'],
   Angriff: ['Angriff Ohne Punkt', 'Mit Punktgewinn', 'Fehler', 'geblockt'],
 };
-// Die Speicherwerte bleiben für bestehende Spiele und das Backend unverändert.
-const RECEPTION_LABELS = { Positiv: 'Perfekt', Neutral: 'Positiv', Fehler: 'Fehler' };
+// „Neutral“ ist im Speicher bereits durch die bisherige positive Annahme belegt.
+const RECEPTION_LABELS = { Positiv: 'Perfekt', Neutral: 'Positiv', Spielbar: 'Neutral', Fehler: 'Fehler' };
 const resultLabel = (type, result) => type === 'Annahme' ? RECEPTION_LABELS[result] : result;
-// Zuspielfehler bewerten die Qualität, nicht den Punktverlust.
 const POINT_RESULTS = { Aufschlag: ['Ass'], Angriff: ['Mit Punktgewinn'], Block: ['Blockpunkt'] };
 const POINT_ERRORS = {
   Annahme: ['Fehler'], Abwehr: ['Abwehrfehler'], Block: ['Blockfehler'],
-  Aufschlag: ['Fehler'], Angriff: ['Fehler', 'geblockt'],
+  Zuspiel: ['Fehler'], Aufschlag: ['Fehler'], Angriff: ['Fehler', 'geblockt'],
 };
 
 function emptyCounts() {
@@ -26,8 +25,8 @@ function emptyCounts() {
   return c;
 }
 
-function countAction(counts, action) {
-  counts[action.type][resultLabel(action.type, action.result)]++;
+function countAction(counts, action, amount = 1) {
+  counts[action.type][resultLabel(action.type, action.result)] += amount;
 }
 
 const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
@@ -44,7 +43,9 @@ const defensePos = (a) => {
   return percentage(tot - a.Abwehrfehler, tot);
 };
 const defenseEff = (a) => percentage(a.Abwehrkontakt - a.Abwehrfehler, total(a));
-const settingPos = (a) => percentage(a.Fehlerfrei, total(a));
+const successfulSettings = (a) => a.Blockfrei + a.Fehlerfrei;
+const settingPos = (a) => percentage(successfulSettings(a), total(a));
+const settingPerfect = (a) => percentage(a.Blockfrei, total(a));
 const attackPointRate = (a) => percentage(a['Mit Punktgewinn'], total(a));
 const attackEff = (a) => percentage(a['Mit Punktgewinn'] - a.Fehler, total(a));
 const blockPointRate = (a) => percentage(a.Blockpunkt, total(a));
@@ -80,7 +81,7 @@ function matchScore(c, level, focus = {}) {
     Aufschlag: c.Aufschlag.Ass + c.Aufschlag.Normal / 2,
     Annahme: c.Annahme.Perfekt + c.Annahme.Positiv / 2,
     Abwehr: c.Abwehr.Abwehrkontakt,
-    Zuspiel: c.Zuspiel.Fehlerfrei,
+    Zuspiel: successfulSettings(c.Zuspiel),
   };
   let actual = 0, target = 0, maximum = 0, contacts = 0;
   for (const [type, reference] of Object.entries(SCORE_REFERENCE)) {
@@ -98,47 +99,84 @@ function matchScore(c, level, focus = {}) {
   return Math.round(50 + offset * Math.min(1, contacts / 5));
 }
 
+// Der leere Eingabeplatz nach „Nächster Punkt“ ist noch kein Ballwechsel.
+function playedPoints(set) {
+  const last = set.points.at(-1);
+  return set.status === 'open' && last && last.won === undefined && !last.actions.length
+    ? set.points.slice(0, -1) : set.points;
+}
+
+function scoreProgress(sets) {
+  const us = [0], opponent = [0], setEnds = [], results = [];
+  const wins = [0, 0];
+  for (const set of sets) {
+    const start = us.length - 1;
+    let unknown = false;
+    for (const [i, point] of set.points.entries()) {
+      if (point.won === undefined) {
+        // Nur der letzte Ballwechsel im offenen Satz darf noch unentschieden sein.
+        if (set.status === 'closed' || i < set.points.length - 1) unknown = true;
+        continue;
+      }
+      us.push(us.at(-1) + (point.won ? 1 : 0));
+      opponent.push(opponent.at(-1) + (point.won ? 0 : 1));
+    }
+    const a = us.at(-1) - us[start], b = opponent.at(-1) - opponent[start];
+    results.push(unknown ? null : [a, b]);
+    setEnds.push(us.length - 1);
+    if (set.status === 'closed' && !unknown && a !== b) wins[a > b ? 0 : 1]++;
+  }
+  return {
+    us, opponent, setEnds, results,
+    points: results.includes(null) ? null : [us.at(-1), opponent.at(-1)],
+    setsWon: results.some((r, i) => !r && sets[i].status === 'closed') ? null : wins,
+  };
+}
+
 function rallyTrend(sets, playerId) {
   const counts = emptyCounts();
   const balance = [0];
+  const series = {};
+  for (const type of Object.keys(ACTIONS)) series[type] = [];
   const setEnds = [];
-  const contacts = playerId ? new Set() : null;
-  const line = (label, measure, markers) => ({ label, measure, contacts: markers, values: [null] });
-  const rates = [
-    { type: 'Annahme', lines: [line('pos%', receptionPos, contacts), line('prf%', receptionPerfect, contacts)] },
-    { type: 'Aufschlag', lines: [line('err%', (a) => percentage(a.Fehler, total(a)))] },
-  ];
-  if (playerId) {
-    rates.push(
-      { type: 'Angriff', lines: [line('pt%', attackPointRate), line('Eff%', attackEff)] },
-      { type: 'Block', lines: [line('pt%', blockPointRate), line('Eff%', blockEff)] },
-    );
-  }
-  rates.push({ type: 'Abwehr', lines: [line('pos%', defensePos)] });
-  if (playerId) rates.push({ type: 'Zuspiel', lines: [line('pos%', settingPos)] });
+  const contacts = new Set();
   for (const set of sets) {
-    for (const point of set.points) {
+    for (const point of playedPoints(set)) {
       for (const a of point.actions) {
         if (playerId && a.player !== playerId) continue;
         countAction(counts, a);
-        if (contacts && a.type === 'Annahme') contacts.add(balance.length);
+        if (playerId && a.type === 'Annahme') contacts.add(balance.length);
       }
       balance.push(balanceOf(counts));
-      for (const { type, lines } of rates) {
-        for (const series of lines) series.values.push(series.measure(counts[type]));
-      }
+      for (const [type, results] of Object.entries(counts)) series[type].push({ ...results });
     }
     setEnds.push(balance.length - 1);
   }
-  return { balance, rates, counts, setEnds };
+  return { balance, series, counts, setEnds, contacts };
+}
+
+// Oberkanten aus den ungerundeten, disjunkten Anteilen bilden, nicht aus überlappenden Quoten.
+function stackLayers(samples, keys) {
+  const layers = keys.map(() => []);
+  for (const sample of samples) {
+    const n = total(sample);
+    if (!n) continue;
+    let sum = 0;
+    keys.forEach((key, i) => {
+      sum += sample[key];
+      layers[i].push(100 * sum / n);
+    });
+  }
+  return layers;
 }
 
 function playerTrend(set, playerId) {
   const groups = [];
-  for (let i = 0; i < set.points.length; i += 5) {
+  const played = playedPoints(set);
+  for (let i = 0; i < played.length; i += 5) {
     const counts = emptyCounts();
     const events = [];
-    const points = set.points.slice(i, i + 5);
+    const points = played.slice(i, i + 5);
     points.forEach((p, offset) => {
       for (const a of p.actions) {
         if (a.player !== playerId) continue;
@@ -157,7 +195,7 @@ function computeStats(players, sets) {
   let rallies = 0;
   let actions = 0;
   for (const set of sets) {
-    for (const point of set.points) {
+    for (const point of playedPoints(set)) {
       rallies++;
       for (const a of point.actions) {
         actions++;

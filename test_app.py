@@ -40,6 +40,44 @@ class TrackerTest(unittest.TestCase):
     def test_empty_data(self):
         self.assertEqual(self.client.get("/api/games").json, [])
 
+    def test_game_list_groups_score_inputs_across_players_and_sets(self):
+        g = self.create()
+        g["scoreLevel"] = "club"
+        g["sets"][0]["points"][0]["actions"] = [action(1)]
+        g["sets"].append({"id": "s2", "status": "open", "points": [
+            {"id": "pt2", "actions": [action(2, player="p2"), action(3, result="Fehler")]}]})
+        g = self.put(g).json
+        summary = self.client.get("/api/games").json[0]
+        self.assertEqual(summary["scoreLevel"], "club")
+        self.assertEqual(summary["sets"], 2)
+        self.assertCountEqual(summary["actionCounts"], [
+            {"type": "Angriff", "result": "Mit Punktgewinn", "count": 2},
+            {"type": "Angriff", "result": "Fehler", "count": 1},
+        ])
+        g["scoreLevel"] = "off"
+        self.assertEqual(self.put(g).status_code, 200)
+        self.assertEqual(self.client.get("/api/games").json[0]["actionCounts"], [])
+
+    def test_rally_winners_preserved_and_locked_with_closed_set(self):
+        g = self.create()
+        points = g["sets"][0]["points"]
+        points.extend([{"id": "pt2", "actions": [], "won": True},
+                       {"id": "pt3", "actions": [action(1)], "won": False}])
+        g["sets"][0]["status"] = "closed"
+        self.assertEqual(self.put(g).status_code, 200)
+        stored = self.client.get("/api/games/g1").json
+        self.assertEqual(stored["sets"][0]["points"], points)
+        stored["sets"][0]["points"][2]["won"] = True
+        self.assertEqual(self.put(stored).status_code, 400)
+
+    def test_rally_winner_must_be_boolean_if_present(self):
+        g = self.create()
+        for value in (0, 1, None, "false", []):
+            g["sets"][0]["points"][0]["won"] = value
+            res = self.put(g)
+            self.assertEqual(res.status_code, 400, value)
+            self.assertIn("Punktgewinn", res.json["error"])
+
     def test_positions_and_score_level_can_change_after_closing_set(self):
         g = self.create()
         self.assertEqual(g["scoreLevel"], "amateur")
@@ -73,6 +111,22 @@ class TrackerTest(unittest.TestCase):
         stored = json.loads(read_file().decode("utf-8"))["games"][0]
         self.assertEqual([a["id"] for a in stored["sets"][0]["points"][0]["actions"]], ["a1", "a2"])
         self.assertEqual(stored["rev"], 2)
+
+    def test_reception_and_setting_results_round_trip(self):
+        g = self.create()
+        actions = [
+            action(1, type_="Annahme", result="Positiv"),
+            action(2, type_="Annahme", result="Neutral"),
+            action(3, type_="Annahme", result="Spielbar"),
+            action(4, type_="Annahme", result="Fehler"),
+            action(5, type_="Zuspiel", result="Blockfrei"),
+            action(6, type_="Zuspiel", result="Fehlerfrei"),
+            action(7, type_="Zuspiel", result="Fehler"),
+        ]
+        g["sets"][0]["points"][0]["actions"] = actions
+        self.assertEqual(self.put(g).status_code, 200)
+        stored = self.client.get("/api/games/g1").json
+        self.assertEqual(stored["sets"][0]["points"][0]["actions"], actions)
 
     def test_stale_or_duplicate_request_rejected(self):
         g = self.create()

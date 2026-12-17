@@ -3,6 +3,7 @@ import json
 import os
 import re
 import threading
+from collections import Counter
 from contextlib import contextmanager
 
 from flask import Flask, jsonify, request
@@ -16,10 +17,10 @@ except ImportError:  # Windows-Entwicklung
 POSITIONS = ("MB", "AA", "Z", "DA", "L")
 SCORE_LEVELS = ("amateur", "club", "elite", "off")
 ACTIONS = {
-    "Annahme": ["Positiv", "Fehler", "Neutral"],
+    "Annahme": ["Positiv", "Neutral", "Spielbar", "Fehler"],
     "Abwehr": ["Abwehrfehler", "Abwehrkontakt"],
     "Block": ["Blockpunkt", "Blockfehler", "Blockberührung"],
-    "Zuspiel": ["Fehler", "Fehlerfrei"],
+    "Zuspiel": ["Blockfrei", "Fehlerfrei", "Fehler"],
     "Aufschlag": ["Ass", "Fehler", "Normal"],
     "Angriff": ["Angriff Ohne Punkt", "Mit Punktgewinn", "Fehler", "geblockt"],
 }
@@ -138,7 +139,12 @@ def clean_game(g, old):
                     raise Invalid("Zeitstempel ungültig")
                 actions.append({"id": new_id(a.get("id"), seen), "player": a["player"],
                                 "type": a["type"], "result": a["result"], "ts": ts})
-            points.append({"id": new_id(p.get("id"), seen), "actions": actions})
+            point = {"id": new_id(p.get("id"), seen), "actions": actions}
+            if "won" in p:
+                if not isinstance(p["won"], bool):
+                    raise Invalid("Punktgewinn: Ja oder Nein erwartet")
+                point["won"] = p["won"]
+            points.append(point)
         if not points:
             raise Invalid("Ein Satz braucht mindestens Punkt 1")
         clean = {"id": new_id(s.get("id"), seen), "status": s["status"], "points": points}
@@ -163,12 +169,24 @@ def manifest():
     return app.send_static_file("manifest.webmanifest"), {"Content-Type": "application/manifest+json"}
 
 
+def game_summary(game):
+    level = game.get("scoreLevel", "amateur")
+    counts = Counter()
+    if level != "off":
+        counts.update((a["type"], a["result"]) for s in game["sets"]
+                      for p in s["points"] for a in p["actions"])
+    return {
+        "id": game["id"], "name": game["name"], "date": game["date"], "sets": len(game["sets"]),
+        "scoreLevel": level,
+        "actionCounts": [{"type": t, "result": r, "count": n} for (t, r), n in counts.items()],
+    }
+
+
 @app.get("/api/games")
 def list_games():
     with locked():
         games = load()["games"]
-    return jsonify([{"id": g["id"], "name": g["name"], "date": g["date"], "sets": len(g["sets"])}
-                    for g in reversed(games)])
+    return jsonify([game_summary(g) for g in reversed(games)])
 
 
 @app.get("/api/games/<gid>")

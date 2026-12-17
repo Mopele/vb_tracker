@@ -11,6 +11,7 @@ const redo = {}; // Wiederholen-Stapel je Punkt-ID, nur für die laufende Sitzun
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const fmtDate = (d) => (d ? d.split('-').reverse().join('.') : '');
+const fmtScore = (pair) => pair ? pair.join(':') : '–';
 const playerById = (id, g = game) => g.players.find((p) => p.id === id);
 const positionSuffix = (p) => p.position ? ` (${p.position})` : '';
 const playerLabel = (p) => p.name + positionSuffix(p);
@@ -118,6 +119,16 @@ function render() {
   renderGame();
 }
 
+function homeGame(g) {
+  const counts = emptyCounts();
+  for (const a of g.actionCounts) countAction(counts, a, a.count);
+  const score = matchScore(counts, SCORE_LEVELS[g.scoreLevel], TEAM_FOCUS);
+  return `<a class="item home-game" href="#/g/${g.id}">
+    <div><b>${esc(g.name)}</b><br><span>${fmtDate(g.date)} · ${g.sets} ${g.sets === 1 ? 'Satz' : 'Sätze'}</span></div>
+    ${score === null ? '' : `<span class="home-score">Score <strong>${score}</strong>/100</span>`}
+  </a>`;
+}
+
 function renderHome() {
   const now = new Date();
   const today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -129,8 +140,7 @@ function renderHome() {
       <button class="primary">Neues Spiel anlegen</button>
     </form>
     <h2>Spiele</h2>
-    ${games.map((g) => `<a class="item" href="#/g/${g.id}"><b>${esc(g.name)}</b><span>${fmtDate(g.date)} · ${g.sets} ${g.sets === 1 ? 'Satz' : 'Sätze'}</span></a>`).join('')
-      || '<p class="muted">Noch keine Spiele vorhanden.</p>'}`;
+    ${games.map(homeGame).join('') || '<p class="muted">Noch keine Spiele vorhanden.</p>'}`;
 }
 
 function positionButtons(player) {
@@ -145,13 +155,14 @@ function positionButtons(player) {
 function renderGame() {
   const used = usedPlayers();
   const base = `#/g/${game.id}`;
+  const { results } = scoreProgress(game.sets);
   $main.innerHTML = `
     <h1>${esc(game.name)}</h1>
     <p class="muted">${fmtDate(game.date)}</p>
     <h2>Sätze</h2>
     ${game.sets.map((s, i) => `
       <div class="row">
-        <a class="item grow" href="${base}/s/${s.id}"><b>Satz ${i + 1}</b><span>${s.status === 'open' ? 'läuft' : 'beendet'} · ${s.points.length} ${s.points.length === 1 ? 'Punkt' : 'Punkte'}</span></a>
+        <a class="item grow" href="${base}/s/${s.id}"><b>Satz ${i + 1} · ${fmtScore(results[i])}</b><span>${s.status === 'open' ? 'läuft' : 'beendet'} · ${playedPoints(s).length} Ballwechsel</span></a>
         <a class="btn" href="${base}/s/${s.id}/stats">Auswertung</a>
       </div>`).join('')}
     ${game.sets.length >= 5 ? '<p class="muted">Maximal 5 Sätze erreicht.</p>'
@@ -182,38 +193,39 @@ function renderGame() {
 
 // Anordnung der Ergebnis-Buttons: bestes Ergebnis links, Fehler rechts; null = freier Platz.
 const BUTTON_LAYOUT = {
-  Annahme: ['Positiv', 'Neutral', 'Fehler'],
+  Annahme: ACTIONS.Annahme,
   Abwehr: ['Abwehrkontakt', null, 'Abwehrfehler'],
   Block: ['Blockpunkt', 'Blockberührung', 'Blockfehler'],
-  Zuspiel: ['Fehlerfrei', null, 'Fehler'],
+  Zuspiel: ACTIONS.Zuspiel,
   Aufschlag: ['Ass', 'Normal', 'Fehler'],
   Angriff: ['Mit Punktgewinn', 'Angriff Ohne Punkt', 'geblockt', 'Fehler'],
 };
-const GOOD_RESULTS = ['Perfekt', 'Positiv', 'Fehlerfrei', 'Abwehrkontakt'];
+const GOOD_RESULTS = ['Perfekt', 'Positiv', 'Blockfrei', 'Fehlerfrei', 'Abwehrkontakt'];
 
 function resultClass(type, result) {
   if ((POINT_RESULTS[type] || []).includes(result) || GOOD_RESULTS.includes(resultLabel(type, result))) return 'good';
-  return result === 'Fehler' || POINT_ERRORS[type]?.includes(result) ? 'bad' : 'neutral';
+  return POINT_ERRORS[type]?.includes(result) ? 'bad' : 'neutral';
 }
 
 function renderSet(set) {
   const no = game.sets.indexOf(set) + 1;
+  const score = fmtScore(scoreProgress([set]).points);
   let html = `<nav><a href="#/g/${game.id}">← Spiel</a><b>Satz ${no}</b><a href="#/g/${game.id}/s/${set.id}/stats">Auswertung</a></nav>`;
   if (set.status === 'closed') {
     $main.innerHTML = html + `
-      <p class="notice">Satz beendet · ${set.points.length} Punkte erfasst · schreibgeschützt</p>
+      <p class="notice">Satz beendet · Wir : Gegner <b>${score}</b> · schreibgeschützt</p>
       <button class="wide" data-do="reopen">Satz wieder öffnen</button>
       <h2>Verlauf</h2>
-      ${set.points.map((p, i) => `<div class="log"><b>Punkt ${i + 1}:</b> ${p.actions.map(actionText).join(' · ') || '<span class="muted">keine Aktion</span>'}</div>`).join('')}`;
+      ${set.points.map((p, i) => `<div class="log"><b>Punkt ${i + 1}${p.won === undefined ? '' : p.won ? ' · Wir' : ' · Gegner'}:</b> ${p.actions.map(actionText).join(' · ') || '<span class="muted">keine Aktion</span>'}</div>`).join('')}`;
     return;
   }
   const point = currentPoint();
-  html += `<div class="point">Punkt <b>${set.points.length}</b></div>`;
+  html += `<div class="point">Punkt ${set.points.length} · Wir : Gegner <b>${score}</b></div>`;
   if (selected) {
     html += `<div class="panel">
       <div class="panel-head"><b>${esc(playerById(selected)?.name)}</b><button data-do="cancel">Abbrechen</button></div>
       ${Object.entries(BUTTON_LAYOUT).map(([type, slots]) => `
-        <div class="cat"><span>${type}</span><div class="results" style="grid-template-columns: repeat(${slots.length}, minmax(0, 1fr))">
+        <div class="cat"><span>${type}${type === 'Zuspiel' ? ' · Fehler nur bei direktem Punktverlust' : ''}</span><div class="results" style="grid-template-columns: repeat(${slots.length}, minmax(0, 1fr))">
           ${slots.map((r) => (r ? `<button class="${resultClass(type, r)}" data-do="add" data-type="${type}" data-result="${r}">${resultLabel(type, r).replace(/(Abwehr|Block|Punkt)(?=[a-zäöü])/, '$1&shy;')}</button>` : '<i></i>')).join('')}
         </div></div>`).join('')}
     </div>`;
@@ -243,6 +255,22 @@ const scopeName = (set) => set ? `Satz ${game.sets.indexOf(set) + 1}` : 'Gesamte
 const playerLink = (set, p) => `<a href="${statsUrl(set, p.id)}" title="${esc(playerLabel(p))}"><span>${esc(p.name)}</span>${esc(positionSuffix(p))}</a>`;
 const displayValue = (v) => v === 0 || v === '0%' ? '.' : v;
 const efficiencyLegend = 'Effizienz (Eff%) = (Erfolge − Fehler) / Kontakte. Erfolge sind Punkte, positive oder perfekte Annahmen und fehlerfreie Abwehrkontakte.';
+const chartModeKey = () => route().pid ? 'playerStackedCharts' : 'teamStackedCharts';
+const stackedCharts = () => localStorage.getItem(chartModeKey()) !== 'false';
+const chartLegend = (stacked) => stacked
+  ? 'Die Flächen zeigen die bisherigen Anteile je Aktion: Grün = positiv, Grau = neutral, Rot = Fehler. Dunkelgrün ist in pos% enthalten.'
+  : 'Die Linien zeigen die bisherigen Quoten ab dem ersten Kontakt. Bei zwei Quoten ist die zweite Linie orange gestrichelt.';
+const trendLegend = () => `Die P-F-Linie zeigt die Bilanz aus direkten Punkten minus Fehlern ab 0.
+  <span class="chart-legend">${chartLegend(stackedCharts())}</span>`;
+
+function chartSwitch() {
+  return `<label class="chart-switch no-print">
+    Gestapelte Diagramme
+    <input type="checkbox" role="switch" id="stackedCharts" ${stackedCharts() ? 'checked' : ''}>
+    <span aria-hidden="true"></span>
+  </label>`;
+}
+
 const serveEff = (a) => percentage(a.Ass - a.Fehler, total(a));
 const attackCols = {
   tot: total, err: (a) => a.Fehler, blo: (a) => a.geblockt, pt: (a) => a['Mit Punktgewinn'],
@@ -252,7 +280,7 @@ const attackCols = {
 const reportGroups = [
   ['Punkte', { pt: pointsOf, err: errorsOf, 'P-F': balanceOf }],
   ['Aufschlag', { tot: total, err: (a) => a.Fehler, pt: (a) => a.Ass }],
-  ['Annahme', { tot: total, err: (a) => a.Fehler, 'prf%': (a) => formatPct(receptionPerfect(a)), 'pos%': (a) => formatPct(receptionPos(a)) }],
+  ['Annahme', { tot: total, err: (a) => a.Fehler, neu: (a) => a.Neutral, 'prf%': (a) => formatPct(receptionPerfect(a)), 'pos%': (a) => formatPct(receptionPos(a)) }],
   ['Angriff', attackCols],
   ['Abwehr', { tot: total, err: (a) => a.Abwehrfehler, 'pos%': (a) => formatPct(defensePos(a)) }],
   ['Block', { tot: total, err: (a) => a.Blockfehler, pt: (a) => a.Blockpunkt }],
@@ -280,41 +308,36 @@ function reportTable(st, set) {
 
 function settingTable(st, set) {
   const players = st.players.filter((p) => total(p.c.Zuspiel));
-  const row = (label, a) => `<tr><th scope="row">${label}</th><td>${total(a)}</td><td>${a.Fehler}</td><td>${formatPct(settingPos(a))}</td></tr>`;
+  const row = (label, a) => `<tr><th scope="row">${label}</th><td>${total(a)}</td><td>${a.Blockfrei}</td><td>${a.Fehlerfrei}</td>
+    <td>${a.Fehler}</td><td>${formatPct(settingPerfect(a))}</td><td>${formatPct(settingPos(a))}</td></tr>`;
   return `<div class="scroll"><table aria-label="Zuspiel">
-    <thead><tr><th>Zuspiel</th><th>tot</th><th>err</th><th>pos%</th></tr></thead>
+    <thead><tr><th>Zuspiel</th><th>tot</th><th>Blockfrei</th><th>Fehlerfrei</th><th>err</th><th>prf%</th><th>pos%</th></tr></thead>
     <tbody>${players.map((p) => row(playerLink(set, p), p.c.Zuspiel)).join('')
-      || '<tr><td colspan="4">Keine Zuspiele erfasst.</td></tr>'}</tbody>
+      || '<tr><td colspan="7">Keine Zuspiele erfasst.</td></tr>'}</tbody>
     ${players.length ? `<tfoot>${row('Ges.', st.team.c.Zuspiel)}</tfoot>` : ''}
   </table></div>`;
 }
 
-function trendChart(title, lines, setEnds, percent = false) {
-  const last = lines[0].values.length - 1;
-  const data = lines.flatMap((line) => line.values).filter((v) => v !== null);
-  if (!data.length) {
-    return `<figure class="curve"><figcaption>${title}</figcaption><p class="muted">Keine Daten erfasst.</p></figure>`;
-  }
-  const min = percent ? (data.some((v) => v < 0) ? -100 : 0) : Math.min(...data);
-  const max = percent ? 100 : Math.max(...data);
+function trendSvg(label, setEnds, [min, max], percent, draw) {
+  const last = setEnds.at(-1);
   const step = Math.max(1, Math.ceil((max - min) / 4));
-  const low = min === max ? -1 : Math.floor(min / step) * step;
-  const high = min === max ? 1 : Math.ceil(max / step) * step;
+  const low = Math.floor(min / step) * step;
+  const high = Math.ceil(max / step) * step;
   const fmt = (v) => percent ? formatPct(v) : v;
-  const x = (i) => 36 + 308 * i / last;
-  const y = (v) => 14 + 104 * (high - v) / (high - low);
+  const x = (i) => +(36 + 308 * i / last).toFixed(2);
+  const y = (v) => +(118 - 104 * (v - low) / (high - low)).toFixed(2);
   const grid = [];
   if (setEnds.length > 1) {
     setEnds.forEach((end, i) => {
       const start = setEnds[i - 1] ?? 0;
+      if (start === end) return;
       const width = x(end) - x(start);
-      grid.push(`<rect x="${x(start)}" y="14" width="${width}" height="104" fill="${i % 2 ? '#e6e6e6' : '#fff'}">
-        <title>Satz ${i + 1}: Ballwechsel ${start + 1}–${end}</title></rect>`);
+      if (start) grid.push(`<path d="M${x(start)} 14v104" stroke="#475569" stroke-dasharray="3 3"/>`);
       if (width >= 34) grid.push(`<text x="${x(start) + width / 2}" y="10" text-anchor="middle">Satz ${i + 1}</text>`);
     });
   }
   for (let v = low; v <= high; v += step) {
-    grid.push(`<path d="M36 ${y(v)}H344" stroke="${v ? '#e2e8f0' : '#94a3b8'}"/>
+    grid.push(`<path d="M36 ${y(v)}H344" stroke="#64748b" stroke-opacity=".25"/>
       <text x="32" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`);
   }
   const ticks = Math.min(4, last);
@@ -322,38 +345,117 @@ function trendChart(title, lines, setEnds, percent = false) {
     const n = Math.round(last * i / ticks);
     grid.push(`<text x="${x(n)}" y="136" text-anchor="middle">${n}</text>`);
   }
-  const labels = lines.map(({ values, label }) =>
-    `${label ? `${label} ` : ''}${!percent && values[last] > 0 ? '+' : ''}${fmt(values[last])}`);
-  const paths = lines.map(({ values, contacts }, index) => {
-    const color = index ? '#b45309' : '#1d4ed8';
-    const points = values.map((v, i) => v === null ? '' : `${x(i)},${y(v)}`).join(' ').trim();
-    const markers = contacts || (percent ? [last] : []);
-    return `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"
-        ${index ? 'stroke-dasharray="5 3"' : ''} points="${points}"/>
-      ${[...markers].map((i) => `<circle cx="${x(i)}" cy="${y(values[i])}" r="${contacts ? 2.5 : 3.5}" fill="${color}" stroke="white">
-        <title>Ballwechsel ${i}: ${fmt(values[i])}</title></circle>`).join('')}`;
-  });
-  return `<figure class="curve">
-    <figcaption>${title}${labels.map((label) => `<strong>${label}</strong>`).join('')}</figcaption>
-    <svg viewBox="0 0 362 162" role="img" aria-label="${title}: ${last} Ballwechsel, ${labels.join(', ')}">
-      ${grid.join('')}<text x="190" y="155" text-anchor="middle">Ballwechsel</text>${paths.join('')}
-    </svg>
-  </figure>`;
+  return `<svg viewBox="0 0 362 162" role="img" aria-label="${label}, ${last} Ballwechsel">
+    ${draw(x, y)}${grid.join('')}<text x="190" y="155" text-anchor="middle">Ballwechsel</text>
+  </svg>`;
 }
 
-function trendCurves({ balance, rates, counts, setEnds }, player) {
-  return `<div class="curves">
-    ${trendChart('P-F', [{ values: balance }], setEnds)}
-    ${rates.map(({ type, lines }) => {
-      const n = total(counts[type]);
-      if (player && !n) return '';
-      if (type === 'Abwehr' && player?.position === 'MB') return '';
-      if (type === 'Aufschlag') {
-        return trendChart('Aufschlagfehler', [{ label: `${counts.Aufschlag.Fehler}/${n} ·`, values: lines[0].values }], setEnds, true);
-      }
-      return trendChart(type, lines, setEnds, true);
-    }).join('')}
-  </div>`;
+function lineChart(title, lines, setEnds, range, percent = false, contacts) {
+  const labels = lines.map((line) => line.label);
+  const svg = trendSvg(`${title}: ${labels.join(', ')}`, setEnds, range, percent, (x, y) => {
+    const zero = range[0] < 0 ? `<path d="M36 ${y(0)}H344" stroke="#475569" stroke-width="1.5"/>` : '';
+    const markers = contacts ?? (percent ? [setEnds.at(-1)] : []);
+    return zero + lines.map(({ values }, i) => {
+      const color = i ? '#b45309' : '#1d4ed8';
+      const points = values.map((v, n) => v === null ? '' : `${x(n)},${y(v)}`).join(' ').trim();
+      return `<polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"
+        ${i ? 'stroke-dasharray="5 3"' : ''} points="${points}"/>
+        ${[...markers].map((n) => `<circle cx="${x(n)}" cy="${y(values[n])}" r="3" fill="${color}" stroke="white">
+          <title>Ballwechsel ${n}: ${formatPct(values[n])}</title></circle>`).join('')}`;
+    }).join('');
+  });
+  return `<figure class="curve"><figcaption>${title}${labels.map((label) => `<strong>${label}</strong>`).join('')}</figcaption>${svg}</figure>`;
+}
+
+function scoreChart({ us, opponent, setEnds, points }) {
+  if (!points || us.length === 1) return '';
+  return lineChart('Spielstand', [
+    { label: `Wir ${points[0]}`, values: us },
+    { label: `Gegner ${points[1]}`, values: opponent },
+  ], setEnds, [0, Math.max(...points)]);
+}
+
+const bandColors = { best: '#127546', good: '#56bf84', neutral: '#c5cbd3', bad: '#f16b66', blocked: '#ba3545' };
+
+function trendBands(type) {
+  return BUTTON_LAYOUT[type].filter(Boolean).map((result) => {
+    const key = resultLabel(type, result);
+    if (key === 'Perfekt' || key === 'Blockfrei') return [key, 'best'];
+    if (key === 'geblockt') return [key, 'blocked'];
+    return [key, resultClass(type, result)];
+  });
+}
+
+function stackedChart(type, summary, samples, setEnds, contacts) {
+  const end = samples.at(-1);
+  const bands = trendBands(type);
+  const layers = stackLayers(samples, bands.map(([key]) => key));
+  const first = samples.length - layers[0].length;
+  // Gerundete Grenzen statt einzelner Anteile ergeben zusammen immer 100 %.
+  const edges = layers.map((layer) => {
+    const v = layer.at(-1);
+    // Beim Aufschlag ist die ausgewiesene Fehlerquote die oberste Fläche.
+    return type === 'Aufschlag' ? 100 - Math.round(100 - v) : Math.round(v);
+  });
+  const legend = bands.map(([key, color], i) =>
+    `<span><i style="background:${bandColors[color]}"></i>${key} ${edges[i] - (edges[i - 1] ?? 0)}%</span>`).join('');
+  const svg = trendSvg(`${type}: ${summary}`, setEnds, [0, 100], true, (x, y) => {
+    let bottom = [`${x(first)},${y(0)}`, `${x(samples.length)},${y(0)}`];
+    const areas = layers.map((values, i) => {
+      const [key, color] = bands[i];
+      if (!end[key]) return '';
+      // Die erste Beobachtung füllt ihren Ballwechsel auch bei nur einem Kontakt.
+      const top = [values[0], ...values].map((v, j) => `${x(first + j)},${y(v)}`);
+      const area = `<polygon fill="${bandColors[color]}" points="${top.join(' ')} ${bottom.reverse().join(' ')}">
+        <title>${key}: ${end[key]} von ${total(end)}</title></polygon>`;
+      bottom = top;
+      return area;
+    });
+    const markers = type === 'Annahme' ? [...contacts].map((i) =>
+      `<circle cx="${x(i)}" cy="${y(receptionPos(samples[i - 1]))}" r="2.5" fill="#14532d" stroke="white">
+        <title>Ballwechsel ${i}: pos% ${formatPct(receptionPos(samples[i - 1]))} · prf% ${formatPct(receptionPerfect(samples[i - 1]))}</title></circle>`).join('') : '';
+    return areas.join('') + markers;
+  });
+  return `<figure class="curve"><figcaption>${type}<strong>${summary}</strong></figcaption>${svg}<div class="curve-key">${legend}</div></figure>`;
+}
+
+const trendRates = {
+  Annahme: { 'pos%': receptionPos, 'prf%': receptionPerfect },
+  Aufschlag: { 'err%': (a) => percentage(a.Fehler, total(a)) },
+  Angriff: { 'pt%': attackPointRate, 'Eff%': attackEff },
+  Block: { 'pt%': blockPointRate, 'Eff%': blockEff },
+  Abwehr: { 'pos%': defensePos },
+  Zuspiel: { 'pos%': settingPos, 'prf%': settingPerfect },
+};
+
+function trendCurves({ balance, series, counts: c, setEnds, contacts }, player) {
+  const stacked = stackedCharts();
+  const final = balance.at(-1);
+  const pf = lineChart('P-F', [{ label: `${final > 0 ? '+' : ''}${final}`, values: balance }],
+    setEnds, [Math.min(-1, ...balance), Math.max(1, ...balance)]);
+  return pf + Object.entries(trendRates).map(([type, rates]) => {
+    const n = total(c[type]);
+    if (!n || (type === 'Abwehr' && player?.position === 'MB')) return '';
+    const prefix = type === 'Aufschlag' ? `${c[type].Fehler}/${n} · ` : '';
+    const lines = Object.entries(rates).map(([name, measure]) => ({
+      label: `${prefix}${name} ${formatPct(measure(c[type]))}`,
+      values: stacked ? null : [null, ...series[type].map(measure)],
+    }));
+    if (stacked) return stackedChart(type, lines.map((line) => line.label).join(' · '), series[type], setEnds, contacts);
+    const low = lines.some((line) => line.values.some((v) => v < 0)) ? -100 : 0;
+    return lineChart(type, lines, setEnds, [low, 100], true, type === 'Annahme' && player ? contacts : null);
+  }).join('');
+}
+
+function changeChartMode(stacked) {
+  localStorage.setItem(chartModeKey(), String(stacked));
+  $main.querySelector('.chart-legend').textContent = chartLegend(stacked);
+  const player = playerById(route().pid);
+  for (const panel of $main.querySelectorAll('.curves')) {
+    const sets = panel.dataset.set ? game.sets.filter((s) => s.id === panel.dataset.set) : game.sets;
+    const score = player ? '' : scoreChart(scoreProgress(sets));
+    panel.innerHTML = score + trendCurves(rallyTrend(sets, player?.id), player);
+  }
 }
 
 function charts(c, hideEmpty = false) {
@@ -414,9 +516,9 @@ function scoreCard(counts, player) {
       <details class="legend no-print">
         <summary>Wie wird bewertet?</summary>
         <p>Jede erfasste Aktion zählt. Unvollständige Erfassung kann den Score verzerren.</p>
-        <p>Volle Wertung für Punkte, perfekte Annahmen, Abwehrkontakte und fehlerfreie Zuspiele.
+        <p>Volle Wertung für Punkte, perfekte Annahmen, Abwehrkontakte sowie blockfreie und fehlerfreie Zuspiele.
           Halbe Wertung für normale Aufschläge, positive Annahmen, Blockberührungen und Angriffe ohne Punkt.
-          Fehler und geblockte Angriffe erhalten keine Wertungspunkte. Zuspielfehler bleiben ohne Einfluss auf P-F.</p>
+          Neutrale Annahmen, Fehler und geblockte Angriffe erhalten keine Wertungspunkte.</p>
         <p>Eigenes Modell, kein Spielstand. 50 entspricht dem Vergleichswert für die erfassten Aktionen.
           Unter fünf Kontakten wird der Ausschlag gedämpft. Basis: Männer-VNL 2025 und eine Studie zur Zuspielqualität.
           Das gewählte Niveau nutzt ${Math.round(100 * level.factor)} % der Referenz. Die Abstufungen sind Schätzungen, keine Liganormen.
@@ -429,43 +531,51 @@ function scoreCard(counts, player) {
 function renderStats(set) {
   const sets = set ? [set] : game.sets;
   const st = computeStats(game.players, sets);
+  const score = scoreProgress(sets);
+  const scorePlot = scoreChart(score);
   const base = `#/g/${game.id}`;
   const scope = scopeName(set);
   const back = !set ? base : route().fromMatch ? statsUrl() : `${base}/s/${set.id}`;
   let html = `<nav><a href="${back}">← Zurück</a>
-    ${st.actions ? `<button data-do="pdf" data-name="${esc(`${game.name} ${scope}`)}">Als PDF exportieren</button>` : ''}</nav>
+    ${st.actions || scorePlot ? `<button data-do="pdf" data-name="${esc(`${game.name} ${scope}`)}">Als PDF exportieren</button>` : ''}</nav>
     ${scopeLinks(set)}
     <header><div><h1>${set ? scope : esc(game.name)}</h1>
       <dl>${set ? `<dt>Spiel</dt><dd>${esc(game.name)}</dd>` : ''}
         <dt>Datum</dt><dd>${fmtDate(game.date) || '–'}</dd>
+        <dt>Punkte (Wir : Gegner)</dt><dd><b>${fmtScore(score.points)}</b></dd>
+        ${set ? '' : `<dt>Gewonnene Sätze</dt><dd>${fmtScore(score.setsWon)}</dd>`}
         <dt>Ballwechsel</dt><dd>${st.rallies}</dd><dt>Aktionen</dt><dd>${st.actions}</dd></dl></div>
-      ${set ? '' : `<div class="scroll"><table><thead><tr><th>Satz</th><th>Ballwechsel</th><th>Aktionen</th></tr></thead>
+      ${set ? '' : `<div class="scroll"><table><thead><tr><th>Satz</th><th>Wir : Gegner</th><th>Ballwechsel</th><th>Aktionen</th></tr></thead>
         <tbody>${game.sets.map((s, i) => `<tr><th><a href="${statsUrl(s)}">SATZ ${i + 1}</a></th>
-        <td>${s.points.length}</td><td>${s.points.reduce((n, p) => n + p.actions.length, 0)}</td></tr>`).join('')}</tbody></table></div>`}
-    </header>`;
-  if (!st.actions) {
-    $main.innerHTML = html + '<p>Noch keine Aktionen erfasst.</p>';
-    return;
-  }
-  $main.innerHTML = html + `
+        <td>${fmtScore(score.results[i])}</td><td>${playedPoints(s).length}</td>
+        <td>${s.points.reduce((n, p) => n + p.actions.length, 0)}</td></tr>`).join('')}</tbody></table></div>`}
+    </header>
+    ${score.points ? '' : '<p class="muted">Spielstand unbekannt: Für frühere Ballwechsel fehlen Punktgewinner.</p>'}`;
+  html += st.actions ? `
     ${set ? '' : scoreCard(st.team.c)}
     <p class="muted no-print">Namen antippen für den Spielerverlauf. Weitere Spalten durch seitliches Scrollen.</p>
     ${reportTable(st, set)}
-    <div class="breakdown">${settingTable(st, set)}${charts(st.team.c)}</div>
+    <div class="breakdown">${settingTable(st, set)}${charts(st.team.c)}</div>` : '<p>Noch keine Aktionen erfasst.</p>';
+  if (st.actions || scorePlot) html += `
     <details class="metrics" open><summary>Weitere Kennzahlen</summary>
-      <p class="legend">Ab ${set ? 'Satzbeginn' : 'Spielbeginn'}: Punkte minus Fehler (P-F), Annahmequote, Aufschlagfehlerquote und Abwehrquote (pos%).
-        Die Quoten beginnen mit der ersten erfassten Aktion der jeweiligen Art.
-        ${sets.length > 1 ? 'Weiße und graue Flächen markieren die Sätze.' : ''}</p>
-      <section class="team-trends"><h3>${scope}</h3>${trendCurves(rallyTrend(sets))}</section>
-    </details>
+      ${st.actions ? chartSwitch() : ''}
+      <p class="legend">${scorePlot ? `Der Spielstand zählt ab ${set ? 'Satzbeginn' : 'Spielbeginn'} nur entschiedene Ballwechsel.` : ''}
+        ${st.actions ? trendLegend() : ''}
+        ${sets.length > 1 ? 'Gestrichelte senkrechte Linien markieren die Satzgrenzen.' : ''}</p>
+      <section class="team-trends"><h3>${scope}</h3><div class="curves" data-set="${set?.id ?? ''}">
+        ${scorePlot}${st.actions ? trendCurves(rallyTrend(sets)) : ''}
+      </div></section>
+    </details>`;
+  if (st.actions) html += `
     <h2>Legende</h2><ul class="legend">
       <li><b>tot</b> = Gesamtzahl · <b>pt</b> = Punkte (Ass, Angriffspunkt, Blockpunkt) · <b>err</b> = Fehler · <b>P-F</b> = Punkte − Fehler. Kein Spielstand.</li>
       <li><b>blo</b> = geblockt. Zählt bei Punkte als Fehler, im Angriff separat von err. <b>pt%</b> = pt / tot.</li>
       <li>${efficiencyLegend}</li>
-      <li><b>Annahme:</b> pos% = positiv und perfekt · prf% = nur perfekt. <b>.</b> = Null · <b>–</b> = nicht erfasst oder nicht berechenbar. Prozente gerundet.</li>
+      <li><b>Annahme:</b> neu = neutral · prf% = perfekt / tot · pos% = (perfekt + positiv) / tot. <b>.</b> = Null · <b>–</b> = nicht erfasst oder nicht berechenbar. Prozente gerundet.</li>
       <li><b>Abwehr:</b> pos% = (tot − err) / tot.</li>
-      <li><b>Zuspiel:</b> pos% = fehlerfreie Zuspiele / tot. Zuspielfehler zählen nicht als Punktverlust.</li>
+      <li><b>Zuspiel:</b> prf% = blockfrei / tot · pos% = (blockfrei + fehlerfrei) / tot. Fehler = direkter Punktverlust allein durch das Zuspiel.</li>
     </ul>`;
+  $main.innerHTML = html;
 }
 
 function playerOverview(set, player) {
@@ -476,14 +586,14 @@ function playerOverview(set, player) {
   return `${set ? '' : scoreCard(c, player)}
   <div class="breakdown player-summary">
     <dl>
-      <dt>Ballwechsel</dt><dd>${trend.balance.length - 1}</dd>
+      <dt>Ballwechsel</dt><dd>${trend.setEnds.at(-1)}</dd>
       <dt>Aktionen</dt><dd>${actions}</dd>
       <dt>Punkte (pt)</dt><dd>${pointsOf(c)}</dd>
       <dt>Fehler (err)</dt><dd>${errorsOf(c)}</dd>
       <dt>P-F</dt><dd>${balanceOf(c)}</dd>
     </dl>
     ${charts(c, true)}
-  </div>${trendCurves(trend, player)}`;
+  </div><div class="curves" data-set="${set?.id ?? ''}">${trendCurves(trend, player)}</div>`;
 }
 
 function playerIntervals(groups, max) {
@@ -496,7 +606,7 @@ function playerIntervals(groups, max) {
   </details>`;
   return `<div class="trend">
     <p class="muted">Je fünf Ballwechsel antippen für einzelne Aktionen.</p>
-    <p class="legend"><b class="pt-key">pt = Punkte</b> · <b class="err-key">err = Fehler ohne Zuspielfehler</b> · tot = Aktionen · err% = err / tot.</p>
+    <p class="legend"><b class="pt-key">pt = Punkte</b> · <b class="err-key">err = Fehler inkl. Zuspielfehler</b> · tot = Aktionen · err% = err / tot.</p>
     <div class="trend-head"><span>Ballwechsel</span><span>pt</span><span>err</span><span>tot</span><span>err%</span></div>
     ${groups.map(interval).join('')}
   </div>`;
@@ -512,9 +622,11 @@ function renderPlayerTrend(sourceSet, pid) {
   const sections = game.sets.map((set) => ({ set, groups: playerTrend(set, pid) }));
   const max = Math.max(1, ...sections.flatMap(({ groups }) => groups.map((g) => g.events.length)));
   $main.innerHTML = `${back}<h1>${esc(playerLabel(player))} · Verlauf</h1><p>${esc(game.name)}</p>
+    ${sections.some(({ groups }) => groups.some((g) => g.events.length)) ? chartSwitch() : ''}
     <section>
       <h2>Gesamtes Spiel</h2>
-      <p class="legend">Die Kurven zählen ab Spielbeginn, im aufgeklappten Satz ab Satzbeginn. Annahmen sind markiert.
+      <p class="legend">Die Diagramme zählen ab Spielbeginn, im aufgeklappten Satz ab Satzbeginn. Annahmen sind markiert.
+        ${trendLegend()}
         Bei Angriff und Block: pt% = Punktquote. ${efficiencyLegend}</p>
       ${playerOverview(null, player)}
     </section>
@@ -525,6 +637,43 @@ function renderPlayerTrend(sourceSet, pid) {
         ? playerOverview(set, player) + playerIntervals(groups, max)
         : '<p class="muted">Keine Aktionen in diesem Satz.</p>'}
     </details>`).join('')}`;
+}
+
+function askPointWinner(endSet) {
+  const set = currentSet();
+  const point = currentPoint();
+  const canSkip = endSet && set.points.length > 1 && point.won === undefined && !point.actions.length;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'winner-dialog';
+  dialog.setAttribute('aria-labelledby', 'winner-title');
+  dialog.innerHTML = `<form method="dialog">
+    <div class="muted">${scopeName(set)}${endSet ? ' beenden' : ''} · Punkt ${set.points.length}</div>
+    <h2 id="winner-title">Punkt gewonnen?</h2>
+    ${point.won === undefined ? '' : `<p>Bisher gewertet für: ${point.won ? 'Wir' : 'Gegner'}</p>`}
+    <div class="grid2"><button class="good" value="yes">Ja</button><button class="bad" value="no">Nein</button></div>
+    ${canSkip ? '<button class="wide" value="skip">Ohne weiteren Punkt beenden</button>' : ''}
+    <button class="wide" value="cancel">Abbrechen</button>
+  </form>`;
+  dialog.addEventListener('click', (e) => {
+    // Der zweite Tipp auf „Nächster Punkt“ kann schon auf einem Ja/Nein-Button landen.
+    if (e.detail > 1) e.preventDefault();
+  });
+  dialog.addEventListener('close', async () => {
+    dialog.remove();
+    const choice = dialog.returnValue;
+    if (!choice || choice === 'cancel' || !game || currentSet() !== set) return;
+    selected = null;
+    if (!endSet) lastNextPoint = Date.now();
+    if (await update((g) => {
+      const draft = currentSet(g);
+      if (choice === 'skip') draft.points.pop();
+      else currentPoint(g).won = choice === 'yes';
+      if (endSet) draft.status = 'closed';
+      else draft.points.push({ id: uid(), actions: [] });
+    })) window.scrollTo(0, 0);
+  });
+  $main.append(dialog);
+  dialog.showModal();
 }
 
 // ---------- Ereignisse ----------
@@ -568,14 +717,12 @@ const actions = {
       render();
     }
   },
-  async nextPoint() {
+  nextPoint() {
     if (Date.now() - lastNextPoint < 1000) return; // Doppeltipp auch nach schnellem Speichern ignorieren
-    lastNextPoint = Date.now();
-    if (await update((g) => currentSet(g).points.push({ id: uid(), actions: [] }))) window.scrollTo(0, 0);
+    askPointWinner(false);
   },
   endSet() {
-    if (busy || !confirm(`Satz ${game.sets.indexOf(currentSet()) + 1} wirklich beenden?`)) return;
-    update((g) => { currentSet(g).status = 'closed'; });
+    askPointWinner(true);
   },
   // Druckdialog des Browsers; dort "Als PDF sichern". Der Titel wird als Dateiname vorgeschlagen.
   pdf({ name }) {
@@ -595,6 +742,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('submit', async (e) => {
+  if (e.target.method === 'dialog') return;
   e.preventDefault();
   const form = new FormData(e.target);
   const name = form.get('name').trim();
@@ -609,6 +757,7 @@ document.addEventListener('submit', async (e) => {
 });
 
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'stackedCharts') return changeChartMode(e.target.checked);
   if (e.target.id === 'scoreLevel') return update((g) => { g.scoreLevel = e.target.value; });
   const id = e.target.dataset.rename;
   if (!id) return;
