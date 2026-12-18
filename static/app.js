@@ -431,8 +431,16 @@ function stackedChart(type, summary, samples, setEnds, contacts) {
     // Beim Aufschlag ist die ausgewiesene Fehlerquote die oberste Fläche.
     return type === 'Aufschlag' ? 100 - Math.round(100 - v) : Math.round(v);
   });
-  const legend = bands.map(([key, color], i) =>
-    `<span><i style="background:${bandColors[color]}"></i>${key} ${edges[i] - (edges[i - 1] ?? 0)}%</span>`).join('');
+  const share = (i) => edges[i] - (edges[i - 1] ?? 0);
+  const swatch = (color) => `<i style="background:${bandColors[color]}"></i>`;
+  const legend = bands.map(([key, color], i) => `<span>${swatch(color)}${key} ${share(i)}%</span>`);
+  // Annahme: Perfekt ist ein Teil von Positiv und liegt als unterste Fläche innerhalb von pos%.
+  const nested = type === 'Annahme';
+  if (nested) {
+    legend.splice(0, 2,
+      `<span><i style="background:linear-gradient(to top, ${bandColors.best} 50%, ${bandColors.good} 50%)"></i>Positiv ${edges[1]}%</span>`,
+      `<span>${swatch('best')}davon Perfekt ${share(0)}%</span>`);
+  }
   const svg = trendSvg(`${type}: ${summary}`, setEnds, [0, 100], true, (x, y) => {
     let bottom = [`${x(first)},${y(0)}`, `${x(samples.length)},${y(0)}`];
     const areas = layers.map((values, i) => {
@@ -440,8 +448,12 @@ function stackedChart(type, summary, samples, setEnds, contacts) {
       if (!end[key]) return '';
       // Die erste Beobachtung füllt ihren Ballwechsel auch bei nur einem Kontakt.
       const top = [values[0], ...values].map((v, j) => `${x(first + j)},${y(v)}`);
+      const title = nested && key === 'Positiv'
+        ? `Positiv: ${end.Perfekt + end.Positiv} von ${total(end)}, davon Perfekt ${end.Perfekt}`
+        : nested && key === 'Perfekt' ? `Perfekt (Teil von Positiv): ${end[key]} von ${total(end)}`
+        : `${key}: ${end[key]} von ${total(end)}`;
       const area = `<polygon fill="${bandColors[color]}" points="${top.join(' ')} ${bottom.reverse().join(' ')}">
-        <title>${key}: ${end[key]} von ${total(end)}</title></polygon>`;
+        <title>${title}</title></polygon>`;
       bottom = top;
       return area;
     });
@@ -450,7 +462,7 @@ function stackedChart(type, summary, samples, setEnds, contacts) {
         <title>Ballwechsel ${i}: pos% ${formatPct(receptionPos(samples[i - 1]))} · prf% ${formatPct(receptionPerfect(samples[i - 1]))}</title></circle>`).join('') : '';
     return areas.join('') + markers;
   });
-  return `<figure class="curve"><figcaption>${type}<strong>${summary}</strong></figcaption>${svg}<div class="curve-key">${legend}</div></figure>`;
+  return `<figure class="curve"><figcaption>${type}<strong>${summary}</strong></figcaption>${svg}<div class="curve-key">${legend.join('')}</div></figure>`;
 }
 
 const trendRates = {
