@@ -50,6 +50,10 @@ const attackPointRate = (a) => percentage(a['Mit Punktgewinn'], total(a));
 const attackEff = (a) => percentage(a['Mit Punktgewinn'] - a.Fehler, total(a));
 const blockPointRate = (a) => percentage(a.Blockpunkt, total(a));
 const blockEff = (a) => percentage(a.Blockpunkt - a.Blockfehler, total(a));
+// Nur fürs Netzdiagramm: Ohne Trennung von „+“ und „−“ zählt jeder Kontakt ohne Fehler als positiv.
+const attackPos = (a) => percentage(a['Mit Punktgewinn'] + a['Angriff Ohne Punkt'], total(a));
+const servePos = (a) => percentage(a.Ass + a.Normal, total(a));
+const blockPos = (a) => percentage(a.Blockpunkt + a.Blockberührung, total(a));
 const actionCount = (c) => Object.values(c).reduce((s, counts) => s + total(counts), 0);
 const pointsOf = (c) => sumOf(c, POINT_RESULTS);
 const errorsOf = (c) => sumOf(c, POINT_ERRORS);

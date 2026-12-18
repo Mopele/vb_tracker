@@ -201,10 +201,34 @@ const BUTTON_LAYOUT = {
   Angriff: ['Mit Punktgewinn', 'Angriff Ohne Punkt', 'geblockt', 'Fehler'],
 };
 const GOOD_RESULTS = ['Perfekt', 'Positiv', 'Blockfrei', 'Fehlerfrei', 'Abwehrkontakt'];
+const OUTSIDE_ORDER = ['Abwehr', 'Angriff', 'Block', 'Annahme', 'Aufschlag', 'Zuspiel'];
+const CATEGORY_ORDER = {
+  Z: ['Zuspiel', 'Abwehr', 'Block', 'Annahme', 'Aufschlag', 'Angriff'],
+  L: ['Abwehr', 'Annahme', 'Zuspiel', 'Block', 'Aufschlag', 'Angriff'],
+  AA: OUTSIDE_ORDER,
+  DA: OUTSIDE_ORDER,
+  MB: ['Angriff', 'Block', 'Abwehr', 'Annahme', 'Zuspiel', 'Aufschlag'],
+};
+const byName = (a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' });
 
 function resultClass(type, result) {
   if ((POINT_RESULTS[type] || []).includes(result) || GOOD_RESULTS.includes(resultLabel(type, result))) return 'good';
   return POINT_ERRORS[type]?.includes(result) ? 'bad' : 'neutral';
+}
+
+// true = Punkt für uns, false = für den Gegner, undefined = Ballwechsel läuft weiter.
+function pointOutcome({ type, result }) {
+  if (POINT_RESULTS[type]?.includes(result)) return true;
+  if (POINT_ERRORS[type]?.includes(result)) return false;
+}
+
+// Erste Aktion nach unserem Punkt ist der Aufschlag, nach einem Gegnerpunkt die Annahme.
+function categoryOrder(set, player) {
+  const order = CATEGORY_ORDER[player?.position] ?? Object.keys(BUTTON_LAYOUT);
+  const previous = set.points.at(-2);
+  if (currentPoint().actions.length || previous?.won === undefined) return order;
+  const first = previous.won ? 'Aufschlag' : 'Annahme';
+  return [first, ...order.filter((type) => type !== first)];
 }
 
 function renderSet(set) {
@@ -222,15 +246,17 @@ function renderSet(set) {
   const point = currentPoint();
   html += `<div class="point">Punkt ${set.points.length} · Wir : Gegner <b>${score}</b></div>`;
   if (selected) {
+    const player = playerById(selected);
     html += `<div class="panel">
-      <div class="panel-head"><b>${esc(playerById(selected)?.name)}</b><button data-do="cancel">Abbrechen</button></div>
-      ${Object.entries(BUTTON_LAYOUT).map(([type, slots]) => `
+      <div class="panel-head"><b>${esc(player?.name)}</b><button data-do="cancel">Abbrechen</button></div>
+      ${categoryOrder(set, player).map((type) => [type, BUTTON_LAYOUT[type]]).map(([type, slots]) => `
         <div class="cat"><span>${type}${type === 'Zuspiel' ? ' · Fehler nur bei direktem Punktverlust' : ''}</span><div class="results" style="grid-template-columns: repeat(${slots.length}, minmax(0, 1fr))">
           ${slots.map((r) => (r ? `<button class="${resultClass(type, r)}" data-do="add" data-type="${type}" data-result="${r}">${resultLabel(type, r).replace(/(Abwehr|Block|Punkt)(?=[a-zäöü])/, '$1&shy;')}</button>` : '<i></i>')).join('')}
         </div></div>`).join('')}
     </div>`;
   } else {
-    html += `<div class="players">${game.players.map((p) => `<button data-do="select" data-id="${p.id}">${esc(p.name)}</button>`).join('')}</div>`;
+    html += `<div class="players">${[...game.players].sort(byName).map((p) =>
+      `<button data-do="select" data-id="${p.id}" ${p.position ? `class="pos-${p.position}"` : ''}>${esc(p.name)}</button>`).join('')}</div>`;
   }
   html += point.actions.length
     ? `<ol class="actions">${point.actions.map((a) => `<li>${actionText(a)}</li>`).join('')}</ol>`
@@ -459,37 +485,53 @@ function changeChartMode(stacked) {
   }
 }
 
+const RADAR_LABELS = [[0, -53], [63, -23], [63, 23], [0, 59], [-63, 23], [-63, -23]];
+
+function radarChart(axes) {
+  const r = 46;
+  const point = (i, value) => {
+    const angle = Math.PI / 3 * i - Math.PI / 2;
+    return [r * value / 100 * Math.cos(angle), r * value / 100 * Math.sin(angle)].map((v) => +v.toFixed(1));
+  };
+  const ring = (value) => axes.map((_, i) => point(i, value).join(',')).join(' ');
+  // Achsen ohne Kontakte laufen durch die Mitte, bekommen aber keinen Punkt und behalten „–“.
+  const corners = axes.map(([, value], i) => point(i, value ?? 0));
+  const measured = corners.filter((_, i) => axes[i][1] !== null);
+  const label = ([name, value], i) => {
+    const [x, y] = RADAR_LABELS[i];
+    return i % 3 ? `<text x="${x}" y="${y - 4}">${name}</text><text x="${x}" y="${y + 8}">(${formatPct(value)})</text>`
+      : `<text x="${x}" y="${y}">${name} (${formatPct(value)})</text>`;
+  };
+  return `<svg viewBox="-88 -65 176 130" role="img" aria-label="Positivität: ${axes.map(([name, value]) => `${name} ${formatPct(value)}`).join(', ')}">
+    <g fill="none" stroke="#d1d5db">
+      ${[25, 50, 75].map((v) => `<polygon points="${ring(v)}"/>`).join('')}
+      ${axes.map((_, i) => `<path d="M0 0L${point(i, 100).join(' ')}"/>`).join('')}
+    </g>
+    <polygon fill="none" stroke="#bbb" stroke-width="1.5" points="${ring(100)}"/>
+    <g class="ticks">${[25, 50, 75].map((v) => `<text x="2" y="${point(0, v)[1] + 2}">${v}</text>`).join('')}</g>
+    ${measured.length ? `<polygon class="area" points="${corners.map((p) => p.join(',')).join(' ')}"/>` : ''}
+    ${measured.map(([x, y]) => `<circle class="dot" cx="${x}" cy="${y}" r="2"/>`).join('')}
+    ${axes.map(label).join('')}
+  </svg>`;
+}
+
 function charts(c, hideEmpty = false) {
-  const pos = receptionPos(c.Annahme);
-  const defense = defensePos(c.Abwehr);
-  const setting = settingPos(c.Zuspiel);
-  const marker = (value, dx, dy) => value === null ? '' : `
-    <path stroke="#ed7110" stroke-width="3" d="M0 0L${dx * value / 100} ${dy * value / 100}"/>
-    <circle fill="#ed7110" cx="${dx * value / 100}" cy="${dy * value / 100}" r="4"/>`;
+  const axes = [
+    ['Ang', attackPos(c.Angriff)], ['Auf', servePos(c.Aufschlag)], ['Ann', receptionPos(c.Annahme)],
+    ['Abw', defensePos(c.Abwehr)], ['Blo', blockPos(c.Block)], ['Zus', settingPos(c.Zuspiel)],
+  ];
   const eff = {
     Ang: attackEff(c.Angriff), Auf: serveEff(c.Aufschlag),
     Ann: receptionEff(c.Annahme), Abw: defenseEff(c.Abwehr),
     Blo: blockEff(c.Block), Zus: null,
   };
-  const positivity = `<figure><div class="plot positivity">
-      <svg viewBox="-88 -65 176 130" role="img" aria-label="Positivität: Annahme ${formatPct(pos)}, Abwehr ${formatPct(defense)}, Zuspiel ${formatPct(setting)}">
-        <g fill="none" stroke="#ccc">
-          ${[1, .75, .5, .25].map((s) => `<polygon transform="scale(${s})" points="0,-46 40,-23 40,23 0,46 -40,23 -40,-23"/>`).join('')}
-          <path d="M0 -46V46 M-40 -23L40 23 M-40 23L40 -23"/>
-        </g>
-        <text y="-53">Ang (–)</text><text x="63" y="-22">Auf (–)</text>
-        <text x="63" y="22">Ann</text><text x="63" y="34">(${formatPct(pos)})</text>
-        <text y="59">Abw (${formatPct(defense)})</text><text x="-63" y="26">Blo (–)</text>
-        <text x="-63" y="-26">Zus</text><text x="-63" y="-14">(${formatPct(setting)})</text>
-        ${marker(pos, 40, 23)}${marker(defense, 0, 46)}${marker(setting, -40, -23)}
-      </svg>
-    </div><figcaption>Positivität</figcaption></figure>`;
+  const positivity = `<figure><div class="plot positivity">${radarChart(axes)}</div><figcaption>Positivität</figcaption></figure>`;
   const efficiency = `<figure><div class="plot efficiency">${Object.entries(eff).map(([type, value]) => {
       const n = value ?? 0;
       return `<div><span>${formatPct(value)}</span><div class="axis"><i style="height:${Math.abs(n) / 2}%;${n < 0 ? 'top:50%;background:#d83a32' : 'bottom:50%'}"></i></div>${type}</div>`;
     }).join('')}</div><figcaption>Effizienz</figcaption></figure>`;
   const hasValue = (values) => !hideEmpty || values.some((v) => v !== null);
-  return (hasValue([pos, defense, setting]) ? positivity : '') + (hasValue(Object.values(eff)) ? efficiency : '');
+  return (hasValue(axes.map(([, value]) => value)) ? positivity : '') + (hasValue(Object.values(eff)) ? efficiency : '');
 }
 
 function scoreCard(counts, player) {
@@ -640,20 +682,27 @@ function renderPlayerTrend(sourceSet, pid) {
     </details>`).join('')}`;
 }
 
-function askPointWinner(endSet) {
+// Ohne `won` fragt der Dialog nach dem Gewinner. Mit `won` folgt der Gewinner aus der letzten Aktion.
+function askPointWinner(endSet, won) {
   const set = currentSet();
   const point = currentPoint();
   const canSkip = endSet && set.points.length > 1 && point.won === undefined && !point.actions.length;
   const dialog = document.createElement('dialog');
   dialog.className = 'winner-dialog';
   dialog.setAttribute('aria-labelledby', 'winner-title');
-  dialog.innerHTML = `<form method="dialog">
+  dialog.innerHTML = won === undefined ? `<form method="dialog">
     <div class="muted">${scopeName(set)}${endSet ? ' beenden' : ''} · Punkt ${set.points.length}</div>
     <h2 id="winner-title">Punkt gewonnen?</h2>
     ${point.won === undefined ? '' : `<p>Bisher gewertet für: ${point.won ? 'Wir' : 'Gegner'}</p>`}
     <div class="grid2"><button class="good" value="yes">Ja</button><button class="bad" value="no">Nein</button></div>
     ${canSkip ? '<button class="wide" value="skip">Ohne weiteren Punkt beenden</button>' : ''}
     <button class="wide" value="cancel">Abbrechen</button>
+  </form>` : `<form method="dialog">
+    <div class="muted">${scopeName(set)} · Punkt ${set.points.length}</div>
+    <h2 id="winner-title">Punkt vorbei?</h2>
+    <p>${actionText(point.actions.at(-1))}<br>→ Punkt für <b>${won ? 'Wir' : 'Gegner'}</b></p>
+    <button class="wide big ${won ? 'good' : 'bad'}" value="${won ? 'yes' : 'no'}">Ja, nächster Punkt</button>
+    <button class="wide" value="cancel">Nein, weiter erfassen</button>
   </form>`;
   dialog.addEventListener('click', (e) => {
     // Der zweite Tipp auf „Nächster Punkt“ kann schon auf einem Ja/Nein-Button landen.
@@ -695,12 +744,14 @@ const actions = {
   },
   select({ id }) { selected = id; render(); },
   cancel() { selected = null; render(); },
-  add({ type, result }) {
+  async add({ type, result }) {
     const pointId = currentPoint().id;
     const action = { id: uid(), player: selected, type, result, ts: Date.now() };
     selected = null;
     redo[pointId] = [];
-    update((g) => currentPoint(g).actions.push(action));
+    if (!(await update((g) => currentPoint(g).actions.push(action)))) return;
+    const won = pointOutcome(action);
+    if (won !== undefined && currentPoint().actions.at(-1)?.id === action.id) askPointWinner(false, won);
   },
   async undo() {
     const point = currentPoint();

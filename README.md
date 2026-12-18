@@ -135,10 +135,13 @@ Die obere Navigationsleiste bleibt beim Scrollen sichtbar. Links führt **Home**
 2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen und auswerten.
 3. **Erfassung**:
    - Tippe auf einen Spieler. Dann öffnen sich alle sechs Kategorien mit ihren Ergebnissen. Ein Tipp auf ein Ergebnis fügt die Aktion sofort zum aktuellen Punkt hinzu.
+   - Die Spieler stehen alphabetisch. Libero (L) ist hellblau, Zuspieler (Z) hellgrün und Außenangreifer (AA) hellgrau hinterlegt.
+   - Die Kategorien sind nach Position sortiert: **Z** Zuspiel, Abwehr, Block, Annahme, Aufschlag, Angriff · **L** Abwehr, Annahme, Zuspiel, Block, Aufschlag, Angriff · **AA/DA** Abwehr, Angriff, Block, Annahme, Aufschlag, Zuspiel · **MB** Angriff, Block, Abwehr, Annahme, Zuspiel, Aufschlag. Ohne Position gilt Annahme, Abwehr, Block, Zuspiel, Aufschlag, Angriff. Bei der ersten Aktion eines Punkts steht nach unserem Punkt **Aufschlag** oben, nach einem Gegnerpunkt **Annahme**. Im ersten Punkt eines Satzes gilt die Reihenfolge der Position.
    - Die Farben zeigen die Bewertung: grün = gut, rot = Fehler, grau = neutral. Bei der Annahme: Perfekt | Positiv | Neutral | Fehler. Beim Angriff: Mit Punktgewinn | Angriff Ohne Punkt | geblockt | Fehler.
    - Beim Zuspiel: Blockfrei | Fehlerfrei | Fehler. Nur wenn das Zuspiel selbst unmittelbar den Punkt kostet, wählst du Fehler. Ein späterer Angriffsfehler ist kein Zuspielfehler.
    - **Rückgängig** und **Wiederholen** wirken nur auf die Aktionen des aktuellen Punkts.
    - **Nächster Punkt** fragt „Punkt gewonnen?“. **Ja** gibt uns einen Punkt, **Nein** dem Gegner, auch ohne erfasste Spieleraktion. **Abbrechen** lässt den Ballwechsel offen. Erst nach der Auswahl wird der Punktgewinner zusammen mit dem nächsten Eingabeplatz gespeichert.
+   - Entscheidet eine Aktion den Punkt (Ass, Angriffs- oder Blockpunkt für uns, jeder Fehler und „geblockt“ für den Gegner), fragt die App sofort „Punkt vorbei?“. **Ja, nächster Punkt** wertet den Punkt für die angezeigte Seite und öffnet den nächsten. **Nein, weiter erfassen** lässt den Ballwechsel offen.
    - **Satz beenden** fragt ebenfalls nach dem letzten Punktgewinner. Ist der nächste Punkt schon geöffnet, aber noch leer, kannst du **Ohne weiteren Punkt beenden** wählen. Der beendete Satz zeigt den Verlauf schreibgeschützt. Nach dem Wiederöffnen kannst du den letzten Punkt bestätigen oder korrigieren, ohne ihn doppelt zu zählen.
 
 Jede Aktion wird sofort gespeichert. Ein Reload verliert nichts.
@@ -197,7 +200,7 @@ Dies ist ein eigenes Vergleichsmodell, **kein offizielles Rating, Spielstand ode
 | Abwehr | tot · err · pos% |
 | Block | tot · err · pt |
 
-`tot` = Gesamtzahl, `blo` = geblockt, `pt%` = Punktquote, `Eff%` = Effizienz. Ein Punkt (`.`) steht in der Haupttabelle für null, `–` für nicht erfasste oder nicht berechenbare Werte. Das Netzdiagramm zeigt `pos%` für Annahme, Abwehr und Zuspiel.
+`tot` = Gesamtzahl, `blo` = geblockt, `pt%` = Punktquote, `Eff%` = Effizienz. Ein Punkt (`.`) steht in der Haupttabelle für null, `–` für nicht erfasste oder nicht berechenbare Werte. Das Netzdiagramm „Positivität“ zeigt wie die Vorlage eine Fläche über alle sechs Kategorien: `pos%` für Annahme, Abwehr und Zuspiel. Für Angriff, Aufschlag und Block gibt es nur im Diagramm eine vereinfachte Quote ohne Fehler, weil `+` und `-` nicht getrennt erfasst werden: Angriff = (Mit Punktgewinn + Ohne Punkt) / tot, Aufschlag = (Ass + Normal) / tot, Block = (Blockpunkt + Blockberührung) / tot. Kategorien ohne Kontakte zeigen `–` und liegen in der Mitte, ohne Punkt.
 
 Die Vorlage bewertet mit `++ + - / =` (`=` = Fehler, `/` beim Angriff = geblockt). Die Formeln habe ich an den Zahlen der PDF nachgerechnet. Beispiel Luka, Angriff Eff. = (27 − 5) / 59 = 37 %. „Geblockt“ wird dort bei der Effizienz nicht abgezogen, zählt aber in der Punktespalte als Fehler.
 
@@ -227,7 +230,7 @@ Die Werte zählen Aktionen und sind kein Spielstand: Mehrere Aktionen in einem B
 Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und stimmt deshalb immer mit deren Summe überein. Prozente werden gerundet. Ist der Nenner 0, erscheint „–“.
 
 **Nicht berechnet**: automatisches Spielende, Dauer, Notizen und „Allgemein“-Punkte bzw. -Fehler. Ebenso nicht berechnet:
-- Positivität von Aufschlag, Angriff und Block (braucht die Trennung von `+` und `-`)
+- Positivität von Aufschlag, Angriff und Block in den Tabellen (braucht die Trennung von `+` und `-`; das Netzdiagramm nutzt eine vereinfachte Quote)
 - Effizienz des Zuspiels
 - Rotationen, Feldpositionen innerhalb eines Ballwechsels und Angriffsverteilungen
 
@@ -263,6 +266,9 @@ Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und sti
   - Doppeltipp auf „Nächster Punkt“ erzeugt nur einen Punkt
   - Reload setzt am selben Punkt mit denselben Aktionen fort
   - Punktgewinn Ja/Nein und Abbrechen, Satz mit oder ohne weiteren Punkt beenden, Wiederöffnen
+  - „Punkt vorbei?“ nach punktentscheidenden Aktionen (Ja und Nein), keine Abfrage nach neutralen Aktionen
+  - Spieler alphabetisch und nach Position eingefärbt, Kategorien nach Position und nach Punktgewinn oder -verlust sortiert
+  - Netzdiagramm für Mannschaft und Spieler mit fehlenden Kategorien
   - 5 Sätze, danach kein weiterer Satz möglich
   - Satz- und Spielauswertung (Summen, Verlauf, Annahmen und Zuspiel)
   - Spielstand über mehrere Sätze, fehlende Punktgewinner in älteren Spielen, gestapelte Prozentflächen

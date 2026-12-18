@@ -91,6 +91,9 @@ body.busy button, body.busy select { pointer-events: none; opacity: .6; }
 .point b { font-size: 2.4rem; display: block; line-height: 1.1; }
 .players { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .players button { min-height: 68px; font-size: 1.1rem; font-weight: 600; }
+.players .pos-L { background: #e0efff; border-color: #bfdbfe; }
+.players .pos-Z { background: #e3f8e9; border-color: #bbf7d0; }
+.players .pos-AA { background: #e9ebee; border-color: #cbd5e1; }
 .panel { background: #fff; border: 2px solid #1d4ed8; border-radius: 12px; padding: 10px; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 1.15rem; }
 .cat { border-top: 1px solid #e5e7eb; padding: 8px 0; }
@@ -108,6 +111,7 @@ ol.actions li { padding: 3px 0; }
 .winner-dialog h2 { margin: 8px 0 16px; }
 .winner-dialog .grid2 { margin: 0; }
 .winner-dialog .grid2 button { font-size: 1.2rem; font-weight: 600; min-height: 60px; }
+.winner-dialog .big { font-weight: 600; }
 .notice { background: #fef3c7; border-radius: 10px; padding: 10px 12px; }
 .log { background: #fff; border-radius: 8px; padding: 6px 10px; margin: 4px 0; font-size: .9rem; }
 
@@ -142,6 +146,9 @@ figcaption { text-align: right; font-weight: 700; margin-top: 4px; }
 .plot { display: flex; padding: 8px 4px; min-height: 135px; text-align: center; }
 .positivity { align-items: center; padding: 0; }
 .positivity svg { width: 100%; height: 130px; text-anchor: middle; font: bold 10px sans-serif; }
+.positivity .ticks { font: 6px sans-serif; fill: #9ca3af; text-anchor: start; }
+.positivity .area { fill: #ed7110; fill-opacity: .3; stroke: #ed7110; stroke-width: 2; stroke-linejoin: round; }
+.positivity .dot { fill: #ed7110; }
 .efficiency { font-size: .72rem; }
 .efficiency > div { flex: 1; min-width: 34px; }
 .axis { height: 82px; position: relative; background: linear-gradient(#fff 49%, #999 49% 51%, #fff 51%); }
