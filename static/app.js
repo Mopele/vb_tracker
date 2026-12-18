@@ -156,6 +156,7 @@ function renderGame() {
   const used = usedPlayers();
   const base = `#/g/${game.id}`;
   const { results } = scoreProgress(game.sets);
+  const others = games.filter((g) => g.id !== game.id).sort((a, b) => b.date.localeCompare(a.date));
   $main.innerHTML = `
     <h1>${esc(game.name)}</h1>
     <p class="muted">${fmtDate(game.date)}</p>
@@ -188,6 +189,12 @@ function renderGame() {
       ${positionButtons()}
       <button class="primary">Hinzufügen</button>
     </form>
+    ${others.length ? `<label class="score-level">Spieler aus anderem Spiel übernehmen
+      <select id="copyPlayers">
+        <option value="">Spiel wählen …</option>
+        ${others.map((g) => `<option value="${g.id}">${esc(g.name)}${g.date ? ` (${fmtDate(g.date)})` : ''}</option>`).join('')}
+      </select>
+    </label>` : ''}
     ${used.size ? '<p class="muted">Spieler mit erfassten Aktionen können umbenannt, aber nicht entfernt werden.</p>' : ''}`;
 }
 
@@ -824,9 +831,33 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
+// Übernimmt Namen und Positionen; Spieler mit bereits vorhandenem Namen werden übersprungen.
+async function copyPlayers(gid) {
+  if (!gid || busy) return;
+  const view = navigationId;
+  let source;
+  try {
+    source = await api('GET', `/api/games/${gid}`);
+  } catch (e) {
+    alert(e.message);
+    return render();
+  }
+  if (view !== navigationId) return;
+  const key = (name) => name.trim().toLocaleLowerCase('de');
+  const known = new Set(game.players.map((p) => key(p.name)));
+  const copies = source.players.filter((p) => !known.has(key(p.name)))
+    .map((p) => ({ id: uid(), name: p.name, position: p.position ?? '' }));
+  if (!copies.length) {
+    alert('Alle Spieler dieses Spiels sind bereits vorhanden.');
+    return render();
+  }
+  update((g) => g.players.push(...copies));
+}
+
 document.addEventListener('change', (e) => {
   if (e.target.id === 'stackedCharts') return changeChartMode(e.target.checked);
   if (e.target.id === 'scoreLevel') return update((g) => { g.scoreLevel = e.target.value; });
+  if (e.target.id === 'copyPlayers') return copyPlayers(e.target.value);
   const id = e.target.dataset.rename;
   if (!id) return;
   const name = e.target.value.trim();
