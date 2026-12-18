@@ -67,7 +67,8 @@ def load():
 def save(data):
     tmp = DATA_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, DATA_FILE)

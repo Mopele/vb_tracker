@@ -28,6 +28,8 @@ vb_tracker/
 
 ### Datenmodell (`games.json`)
 
+Die Datei wird beim Speichern als UTF-8 mit zwei Leerzeichen Einrückung pro Ebene geschrieben. Bereits vorhandene kompakte Dateien werden beim nächsten Speichern automatisch formatiert.
+
 ```json
 {"games": [{"id": "…", "rev": 3, "name": "TSG – SC", "date": "2026-12-12",
   "scoreLevel": "amateur", "players": [{"id": "…", "name": "Luka", "position": "AA"}],
@@ -130,6 +132,8 @@ Ressourcen: Es laufen ein gunicorn-Worker mit 4 Threads, etwa 30–40 MB RAM. Ke
 ## Bedienung
 
 Die obere Navigationsleiste bleibt beim Scrollen sichtbar. Links führt **Home** zur Startseite, rechts öffnen die drei neuesten Spiele nach Spieldatum direkt die jeweilige Spielansicht. Bei gleichem Datum steht das zuletzt angelegte Spiel zuerst. Spiele ohne Datum folgen nach den datierten Spielen.
+
+Zum Ändern des Spielnamens das Spiel öffnen, neben dem Titel auf **Umbenennen** tippen, den neuen Namen eingeben (1–80 Zeichen) und **Speichern** wählen. Das geht auch nach Satzende.
 
 1. **Startseite**: Spiel mit Name und optionalem Datum anlegen oder ein vorhandenes öffnen. Bei aktivem Vergleichsniveau steht ab der ersten Aktion neben dem Spiel derselbe Mannschafts-Score (1–100) wie in der Spielauswertung.
 2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Unter **Spieler aus anderem Spiel übernehmen** ein früheres Spiel wählen: Dessen Spieler werden samt Positionen kopiert. Namen, die schon vorhanden sind, werden übersprungen. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen und auswerten.

@@ -57,6 +57,7 @@ body.busy button, body.busy select { pointer-events: none; opacity: .6; }
 .card, form.stack { display: grid; gap: 10px; }
 .row { display: flex; gap: 8px; margin: 8px 0; }
 .grow { flex: 1; min-width: 0; }
+.game-title { align-items: center; overflow-wrap: anywhere; }
 .item {
   display: flex; flex-direction: column; justify-content: center;
   background: #fff; border: 1px solid #e5e7eb; border-radius: 10px;

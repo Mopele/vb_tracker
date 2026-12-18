@@ -63,7 +63,9 @@ async function update(change) {
     busy = false;
     document.body.classList.remove('busy');
     if (view === navigationId) {
+      const renamed = current.name !== game.name;
       game = current;
+      if (renamed) renderRecentGames();
       render();
     }
   }
@@ -91,15 +93,17 @@ async function navigate() {
   } finally {
     if (view === navigationId) $main.inert = false;
   }
-  renderRecentGames(r.gid);
+  renderRecentGames();
   render();
   window.scrollTo(0, 0);
 }
 
-function renderRecentGames(gid) {
+function renderRecentGames() {
+  const summary = game && games.find((g) => g.id === game.id);
+  if (summary) summary.name = game.name;
   const recent = [...games].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
   document.getElementById('recentGames').innerHTML = recent.map((g) => `
-    <a href="#/g/${g.id}" title="${esc(g.name)}" ${g.id === gid ? 'aria-current="location"' : ''}>
+    <a href="#/g/${g.id}" title="${esc(g.name)}" ${g.id === game?.id ? 'aria-current="location"' : ''}>
       <span>${esc(g.name)}</span>${g.date ? `<small>${fmtDate(g.date)}</small>` : ''}
     </a>`).join('');
 }
@@ -152,13 +156,23 @@ function positionButtons(player) {
   </div>`;
 }
 
-function renderGame() {
+function renderGame(editName = false) {
   const used = usedPlayers();
   const base = `#/g/${game.id}`;
   const { results } = scoreProgress(game.sets);
   const others = games.filter((g) => g.id !== game.id).sort((a, b) => b.date.localeCompare(a.date));
   $main.innerHTML = `
-    <h1>${esc(game.name)}</h1>
+    ${editName ? `<form id="renameGame" class="stack">
+      <label for="gameName">Spielname</label>
+      <input id="gameName" name="name" value="${esc(game.name)}" maxlength="80" required pattern=".*\\S.*">
+      <div class="grid2">
+        <button class="primary">Speichern</button>
+        <button type="button" data-do="cancel">Abbrechen</button>
+      </div>
+    </form>` : `<div class="row game-title">
+      <h1 class="grow">${esc(game.name)}</h1>
+      <button data-do="renameGame">Umbenennen</button>
+    </div>`}
     <p class="muted">${fmtDate(game.date)}</p>
     <h2>Sätze</h2>
     ${game.sets.map((s, i) => `
@@ -793,6 +807,12 @@ function askPointWinner(endSet, won) {
 
 // ---------- Ereignisse ----------
 const actions = {
+  renameGame() {
+    renderGame(true);
+    const input = document.getElementById('gameName');
+    input.focus();
+    input.select();
+  },
   async newSet() {
     const set = { id: uid(), status: 'open', points: [{ id: uid(), actions: [] }] };
     if (await update((g) => g.sets.push(set))) location.hash = `#/g/${game.id}/s/${set.id}`;
@@ -883,6 +903,9 @@ document.addEventListener('submit', async (e) => {
   if (e.target.id === 'newGame') {
     game = { id: uid(), rev: 0, name, date: e.target.date.value, players: [], sets: [] };
     if (await update(() => {})) location.hash = `#/g/${game.id}`;
+  } else if (e.target.id === 'renameGame') {
+    if (name === game.name) return render();
+    await update((g) => { g.name = name; });
   } else if (e.target.id === 'addPlayer') {
     const position = e.target.querySelector('.positions [aria-pressed="true"]')?.value ?? '';
     if (await update((g) => g.players.push({ id: uid(), name, position }))) document.querySelector('#addPlayer input').focus();

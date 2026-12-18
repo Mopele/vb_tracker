@@ -40,6 +40,20 @@ class TrackerTest(unittest.TestCase):
     def test_empty_data(self):
         self.assertEqual(self.client.get("/api/games").json, [])
 
+    def test_rename_preserves_closed_set_and_saves_readable_json(self):
+        g = self.create()
+        g["sets"][0]["points"][0].update(won=True, actions=[action(1)])
+        g["sets"][0]["status"] = "closed"
+        g = self.put(g).json
+        name = "Köln – München"
+        res = self.put({**g, "name": f"  {name}  "})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json, {**g, "name": name, "rev": g["rev"] + 1})
+        self.assertEqual(self.client.get("/api/games").json[0]["name"], name)
+        lines = read_file().decode("utf-8").splitlines()
+        self.assertIn('  "games": [', lines)
+        self.assertIn(f'      "name": "{name}",', lines)
+
     def test_game_list_groups_score_inputs_across_players_and_sets(self):
         g = self.create()
         g["scoreLevel"] = "club"
