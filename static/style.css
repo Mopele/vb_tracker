@@ -200,6 +200,9 @@ summary { cursor: pointer; padding: 12px 0; }
 .curve-key { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px 10px; color: #374151; font-size: .78rem; }
 .curve-key span { display: inline-flex; align-items: center; gap: 4px; }
 .curve-key i { width: .8em; height: .8em; border-radius: 2px; }
+.pie-body { display: flex; align-items: center; gap: 8px; padding: 4px 12px 10px; }
+.pie-body svg { flex: 0 0 auto; width: 130px; height: 130px; }
+.pie-body .curve-key { flex-direction: column; padding: 0; }
 @media screen and (max-width: 940px) {
   .breakdown { grid-template-columns: 1fr 1fr; }
   .breakdown .scroll, .player-summary dl, .player-summary figure:only-of-type { grid-column: 1 / -1; }
@@ -275,4 +278,6 @@ summary { cursor: pointer; padding: 12px 0; }
   .curve figcaption { font-size: 8pt; padding: 2px 6px; }
   .curve-key { font-size: 7pt; padding: 2px 6px 4px; gap: 2px 6px; }
   .curve svg { height: 98px; }
+  .pie-body svg { width: 90px; height: 90px; }
+  .pie-body { padding: 2px 6px 4px; }
 }

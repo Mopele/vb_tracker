@@ -497,7 +497,7 @@ function changeChartMode(stacked) {
   localStorage.setItem(chartModeKey(), String(stacked));
   $main.querySelector('.chart-legend').textContent = chartLegend(stacked);
   const player = playerById(route().pid);
-  for (const panel of $main.querySelectorAll('.curves')) {
+  for (const panel of $main.querySelectorAll('.curves:not(.pies)')) {
     const sets = panel.dataset.set ? game.sets.filter((s) => s.id === panel.dataset.set) : game.sets;
     const score = player ? '' : scoreChart(scoreProgress(sets));
     panel.innerHTML = score + trendCurves(rallyTrend(sets, player?.id), player);
@@ -505,6 +505,50 @@ function changeChartMode(stacked) {
 }
 
 const RADAR_LABELS = [[0, -53], [63, -23], [63, 23], [0, 59], [-63, 23], [-63, -23]];
+
+const POSITION_COLORS = { MB: '#1d4ed8', AA: '#b45309', DA: '#7c3aed', Z: '#15803d', L: '#0891b2', '': '#94a3b8' };
+const PLAYER_COLORS = ['#1d4ed8', '#b45309', '#15803d', '#7c3aed', '#be123c', '#0891b2', '#ca8a04', '#4d7c0f', '#c2410c'];
+
+function pieChart(title, slices) {
+  const sum = slices.reduce((s, x) => s + x.n, 0);
+  const at = (share) => {
+    const angle = 2 * Math.PI * share - Math.PI / 2;
+    return `${+(45 * Math.cos(angle)).toFixed(2)} ${+(45 * Math.sin(angle)).toFixed(2)}`;
+  };
+  let before = 0, edge = 0;
+  const parts = slices.map(({ label, n, color }) => {
+    const from = before / sum;
+    before += n;
+    // Gerundete Grenzen statt einzelner Anteile ergeben zusammen immer 100 %.
+    const pct = Math.round(100 * before / sum) - edge;
+    edge += pct;
+    const tip = `<title>${esc(label)}: ${n} von ${sum} (${pct}%)</title>`;
+    const shape = n === sum ? `<circle r="45" fill="${color}">${tip}</circle>`
+      : `<path d="M0 0L${at(from)}A45 45 0 ${n / sum > 0.5 ? 1 : 0} 1 ${at(before / sum)}Z" fill="${color}" stroke="white" stroke-width=".8">${tip}</path>`;
+    return { shape, key: `<span><i style="background:${color}"></i>${esc(label)} ${n} · ${pct}%</span>` };
+  });
+  return `<figure class="curve pie"><figcaption>${title}<strong>${sum} Angriffe</strong></figcaption>
+    <div class="pie-body"><svg viewBox="-50 -50 100 100" role="img" aria-label="${title}">${parts.map((p) => p.shape).join('')}</svg>
+    <div class="curve-key">${parts.map((p) => p.key).join('')}</div></div></figure>`;
+}
+
+// Passverteilung: Jeder Angriff zählt als Pass auf den Angreifer, auch ohne erfasstes Zuspiel.
+function passDistribution(players) {
+  const attackers = players.map((p) => ({ ...p, n: total(p.c.Angriff) })).filter((p) => p.n)
+    .sort((a, b) => b.n - a.n || byName(a, b));
+  if (!attackers.length) return '';
+  const byPosition = Object.entries(POSITION_COLORS).map(([code, color]) => ({
+    label: code ? POSITIONS[code].name : 'ohne Position', color,
+    n: attackers.filter((p) => (p.position ?? '') === code).reduce((s, p) => s + p.n, 0),
+  })).filter((s) => s.n);
+  const top = attackers.slice(0, attackers.length > PLAYER_COLORS.length ? PLAYER_COLORS.length - 1 : PLAYER_COLORS.length);
+  const byPlayer = top.map((p, i) => ({ label: playerLabel(p), n: p.n, color: PLAYER_COLORS[i] }));
+  const rest = attackers.slice(top.length).reduce((s, p) => s + p.n, 0);
+  if (rest) byPlayer.push({ label: 'Übrige', n: rest, color: '#94a3b8' });
+  return `<section class="team-trends"><h3>Passverteilung</h3><div class="curves pies">
+    ${pieChart('Nach Position', byPosition)}${pieChart('Nach Spieler', byPlayer)}
+  </div></section>`;
+}
 
 function radarChart(axes) {
   const r = 46;
@@ -627,6 +671,7 @@ function renderStats(set) {
       <section class="team-trends"><h3>${scope}</h3><div class="curves" data-set="${set?.id ?? ''}">
         ${scorePlot}${st.actions ? trendCurves(rallyTrend(sets)) : ''}
       </div></section>
+      ${passDistribution(st.players)}
     </details>`;
   if (st.actions) html += `
     <h2>Legende</h2><ul class="legend">
@@ -636,6 +681,7 @@ function renderStats(set) {
       <li><b>Annahme:</b> neu = neutral · prf% = perfekt / tot · pos% = (perfekt + positiv) / tot. <b>.</b> = Null · <b>–</b> = nicht erfasst oder nicht berechenbar. Prozente gerundet.</li>
       <li><b>Abwehr:</b> pos% = (tot − err) / tot.</li>
       <li><b>Zuspiel:</b> prf% = blockfrei / tot · pos% = (blockfrei + fehlerfrei) / tot. Fehler = direkter Punktverlust allein durch das Zuspiel.</li>
+      <li><b>Passverteilung:</b> Anteil der Angriffe nach Position und nach Spieler. Jeder Angriff zählt als Pass auf den Angreifer, auch ohne erfasstes Zuspiel. Die Position ist die aktuell beim Spieler eingetragene.</li>
     </ul>`;
   $main.innerHTML = html;
 }
