@@ -135,6 +135,10 @@ def visible_sets(game):
     return [s for s in game["sets"] if not s.get("deleted")]
 
 
+def find_game(data, gid):
+    return next((g for g in data["games"] if g["id"] == gid and not g.get("deleted")), None)
+
+
 def public_game(game):
     """Spiel ohne gelöschte Sätze, wie es die Oberfläche sieht."""
     return {**game, "sets": visible_sets(game)}
@@ -285,7 +289,7 @@ def set_name():
 @app.get("/api/games")
 def list_games():
     with locked():
-        games = load()["games"]
+        games = [g for g in load()["games"] if not g.get("deleted")]
     view = public_game if request.args.get("full") else game_summary
     return jsonify([view(g) for g in reversed(games)])
 
@@ -293,7 +297,7 @@ def list_games():
 @app.get("/api/games/<gid>")
 def get_game(gid):
     with locked():
-        game = next((g for g in load()["games"] if g["id"] == gid), None)
+        game = find_game(load(), gid)
     return jsonify(public_game(game)) if game else (jsonify(error="Spiel nicht gefunden"), 404)
 
 
@@ -304,6 +308,8 @@ def put_game(gid):
         data = load()
         index = next((i for i, g in enumerate(data["games"]) if g["id"] == gid), None)
         old = data["games"][index] if index is not None else None
+        if old and old.get("deleted"):
+            return jsonify(error="Das Spiel wurde gelöscht."), 404
         try:
             if not ID_RE.match(gid):
                 raise Invalid("Ungültige Spiel-ID")
@@ -321,12 +327,28 @@ def put_game(gid):
     return jsonify(public_game(game))
 
 
+@app.delete("/api/games/<gid>")
+def delete_game(gid):
+    """Blendet ein Spiel dauerhaft aus. Die erfassten Daten bleiben mit deleted=true erhalten."""
+    with locked():
+        data = load()
+        game = find_game(data, gid)
+        if not game:
+            return jsonify(error="Spiel nicht gefunden"), 404
+        if json_body().get("rev") != game["rev"]:
+            return jsonify(error="Das Spiel wurde inzwischen geändert. Ansicht wird neu geladen."), 409
+        game["deleted"] = True
+        game["rev"] += 1
+        save(data)
+    return jsonify(public_game(game))
+
+
 @app.delete("/api/games/<gid>/sets/<sid>")
 def delete_set(gid, sid):
     """Blendet einen Satz dauerhaft aus. Die erfassten Daten bleiben mit deleted=true erhalten."""
     with locked():
         data = load()
-        game = next((g for g in data["games"] if g["id"] == gid), None)
+        game = find_game(data, gid)
         target = next((s for s in visible_sets(game) if s["id"] == sid), None) if game else None
         if not target:
             return jsonify(error="Satz nicht gefunden"), 404

@@ -4,7 +4,7 @@ Kleine Web-App zum Erfassen und Auswerten von Volleyballspielen auf dem iPhone. 
 
 ## Architektur
 
-- **Backend** ([app.py](app.py)): Spiele laufen über `GET /api/games` (mit `?full=1` samt allen Sätzen), `GET /api/games/<id>`, `PUT /api/games/<id>` und `DELETE /api/games/<id>/sets/<satz>`. Für Anmeldung und Namen gibt es `GET /api/session`, `POST /api/login`, `POST /api/logout` und `POST /api/name`. Beim Speichern sendet der Client immer das ganze Spiel. Der Server prüft alles und speichert dann atomar: erst in eine temporäre Datei, dann `fsync` und `os.replace`. Eine Datei-Sperre verhindert gleichzeitige Schreibzugriffe.
+- **Backend** ([app.py](app.py)): Spiele laufen über `GET /api/games` (mit `?full=1` samt allen Sätzen), `GET /api/games/<id>`, `PUT /api/games/<id>`, `DELETE /api/games/<id>` und `DELETE /api/games/<id>/sets/<satz>`. Für Anmeldung und Namen gibt es `GET /api/session`, `POST /api/login`, `POST /api/logout` und `POST /api/name`. Beim Speichern sendet der Client immer das ganze Spiel. Der Server prüft alles und speichert dann atomar: erst in eine temporäre Datei, dann `fsync` und `os.replace`. Eine Datei-Sperre verhindert gleichzeitige Schreibzugriffe.
 - **Konfliktschutz**: Jedes Spiel hat einen Zähler `rev`. Ein Speichern mit veralteter `rev` wird mit 409 abgelehnt. Das verhindert doppelte Speicherungen durch schnelles Mehrfachtippen und gegenseitiges Überschreiben bei zwei Geräten.
 - **Admin-Login**: Lesen darf jeder. Jeder schreibende Zugriff auf Spiele verlangt auf dem Server ein signiertes Login-Cookie (`HttpOnly`, 30 Tage gültig). Der Schlüssel dafür entsteht beim ersten Start als `secret_key` im Datenverzeichnis.
 - **Frontend** ([static/](static)): Das Routing läuft über den URL-Hash (`#/g/<spiel>/s/<satz>`). Nach einem Reload oder einem Start vom Home-Bildschirm öffnet sich die zuletzt genutzte Ansicht wieder. [stats.js](static/stats.js) berechnet den Spielstand aus den Punktgewinnern und die Bewertungen aus den Aktionen, der Position und dem Vergleichsniveau. Für die Startseite liefert `GET /api/games` das Vergleichsniveau und nach Typ und Ergebnis zusammengefasste Aktionen (`actionCounts`). Es werden keine Kennzahlen gespeichert.
@@ -39,7 +39,7 @@ Die Datei wird beim Speichern als UTF-8 mit zwei Leerzeichen Einrückung pro Ebe
       {"id": "…", "player": "<Spieler-ID>", "type": "Angriff", "result": "Mit Punktgewinn", "ts": 1765540000000}]}]}]}]}
 ```
 
-Ein gelöschter Satz bekommt zusätzlich `"deleted": true`. Er bleibt mit allen Aktionen in der Datei, der Server liefert ihn aber nicht mehr aus. Zum Wiederherstellen den Dienst stoppen und das Feld in der JSON-Datei entfernen. Danach darf das Spiel höchstens 5 sichtbare Sätze haben.
+Ein gelöschtes Spiel oder ein gelöschter Satz bekommt zusätzlich `"deleted": true`. Alle Daten bleiben in der Datei, der Server liefert sie aber nicht mehr aus. Zum Wiederherstellen den Dienst stoppen und das Feld in der JSON-Datei entfernen. Nach dem Wiederherstellen eines Satzes darf das Spiel höchstens 5 sichtbare Sätze haben.
 
 Die Reihenfolge der Sätze, Punkte und Aktionen ist die Reihenfolge in den Listen. Daraus ergeben sich auch die Satz- und Punktnummern (Index + 1). So können Nummern und Daten nicht auseinanderlaufen.
 
@@ -155,7 +155,7 @@ Zum Ändern des Spielnamens das Spiel öffnen, neben dem Titel auf **Umbenennen*
 - **Mein Name**: Der Name wird in Tabellen, Verlauf, Erfassung und Passverteilung hervorgehoben. Groß- und Kleinschreibung ist egal, sonst muss er wie in den Spielen geschrieben sein. Er liegt als Cookie im Browser (ein Jahr) und braucht keine Anmeldung.
 
 1. **Startseite**: Spiel mit Name und optionalem Datum anlegen oder ein vorhandenes öffnen. Bei aktivem Vergleichsniveau steht ab der ersten Aktion neben dem Spiel derselbe Mannschafts-Score (1–100) wie in der Spielauswertung.
-2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Unter **Spieler aus anderem Spiel übernehmen** ein früheres Spiel wählen: Dessen Spieler werden samt Positionen kopiert. Namen, die schon vorhanden sind, werden übersprungen. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen, auswerten und über 🗑 nach einer Rückfrage löschen. Die übrigen Sätze rücken in der Nummerierung nach.
+2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Unter **Spieler aus anderem Spiel übernehmen** ein früheres Spiel wählen: Dessen Spieler werden samt Positionen kopiert. Namen, die schon vorhanden sind, werden übersprungen. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen, auswerten und über 🗑 nach einer Rückfrage löschen. Die übrigen Sätze rücken in der Nummerierung nach. Ganz unten lässt sich nach einer Rückfrage das gesamte Spiel löschen.
 3. **Erfassung**:
    - Tippe auf einen Spieler. Dann öffnen sich alle sechs Kategorien mit ihren Ergebnissen. Ein Tipp auf ein Ergebnis fügt die Aktion sofort zum aktuellen Punkt hinzu.
    - Die Spieler stehen alphabetisch. Libero (L) ist hellblau, Zuspieler (Z) hellgrün und Außenangreifer (AA) hellgrau hinterlegt.
@@ -283,7 +283,7 @@ Jede andere Aktion dazwischen (z. B. eine weitere Abwehr) gilt als neuer Ballbes
 - Undo/Redo: „Rückgängig“ entfernt die letzte Aktion des aktuellen Punkts aus den gespeicherten Daten. Der Redo-Verlauf gilt nur für die laufende Browser-Sitzung und den aktuellen Punkt. Nach einem Reload oder „Nächster Punkt“ ist er leer. Rückgängig wirkt nicht über die Punktgrenze hinweg.
 - Der leere Eingabeplatz nach „Nächster Punkt“ zählt noch nicht als Ballwechsel. Sobald Aktionen erfasst sind, zählen sie für die Aktionsstatistik. Der Spielstand ändert sich erst mit Ja oder Nein.
 - „Nächster Punkt“ ignoriert einen erneuten Tipp innerhalb von 1 Sekunde (Doppeltipp-Schutz). Zusätzlich lehnt der Server veraltete Revisionen ab.
-- Mehrere Sätze dürfen gleichzeitig offen sein. Ganze Spiele lassen sich bewusst nicht löschen. Bei Bedarf bearbeitest du dafür die JSON-Datei, während der Dienst gestoppt ist.
+- Mehrere Sätze dürfen gleichzeitig offen sein. Gelöschte Spiele und Sätze lassen sich nur in der JSON-Datei wiederherstellen, während der Dienst gestoppt ist.
 - Die Aktionsdefinitionen stehen in [app.py](app.py) (Validierung) und [static/stats.js](static/stats.js) (Oberfläche). Wer sie ändert, muss beide Stellen anpassen.
 
 ## Geprüft
@@ -291,7 +291,7 @@ Jede andere Aktion dazwischen (z. B. eine weitere Abwehr) gilt als neuer Ballbes
 - **Automatisch** ([test_app.py](test_app.py)):
   - Schreibzugriffe nur mit Login, falsche Zugangsdaten und gefälschtes Cookie
   - Name als Cookie, auch mit Umlauten und Sonderzeichen
-  - gelöschter Satz ist ausgeblendet, bleibt aber in der Datei
+  - gelöschte Sätze und Spiele sind ausgeblendet, bleiben aber in der Datei und lassen sich nicht überschreiben
   - leere Daten
   - gruppierte Aktionszahlen für den Home-Score und Abschalten der Bewertung
   - Punktgewinner speichern, ungültige Werte ablehnen, Schreibschutz beendeter Sätze

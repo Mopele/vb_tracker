@@ -242,7 +242,9 @@ function gameSettings(used, others) {
         ${others.map((g) => `<option value="${g.id}">${esc(g.name)}${g.date ? ` (${fmtDate(g.date)})` : ''}</option>`).join('')}
       </select>
     </label>` : ''}
-    ${used.size ? '<p class="muted">Spieler mit erfassten Aktionen können umbenannt, aber nicht entfernt werden.</p>' : ''}`;
+    ${used.size ? '<p class="muted">Spieler mit erfassten Aktionen können umbenannt, aber nicht entfernt werden.</p>' : ''}
+    <h2>Spiel löschen</h2>
+    <button class="danger wide" data-do="deleteGame">🗑 Gesamtes Spiel löschen</button>`;
 }
 
 // Anordnung der Ergebnis-Buttons: bestes Ergebnis links, Fehler rechts; null = freier Platz.
@@ -1041,6 +1043,11 @@ const actions = {
     const no = game.sets.findIndex((s) => s.id === id) + 1;
     if (!confirm(`Satz ${no} löschen? Er wird nirgends mehr angezeigt oder gezählt. Spätere Sätze rücken in der Nummerierung nach.`)) return;
     save('DELETE', `/api/games/${game.id}/sets/${id}`, { rev: game.rev });
+  },
+  async deleteGame() {
+    const sets = game.sets.length;
+    if (!confirm(`Gesamtes Spiel „${game.name}“ mit ${sets} ${sets === 1 ? 'Satz' : 'Sätzen'} löschen? Es wird nirgends mehr angezeigt und zählt in keiner Statistik mehr.`)) return;
+    if (await save('DELETE', `/api/games/${game.id}`, { rev: game.rev })) location.hash = '#/';
   },
   logout() { changeSession('/api/logout', {}); },
   removePlayer({ id }) {

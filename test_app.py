@@ -273,6 +273,28 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn("gelöschten Satz", res.json["error"])
 
+    def test_deleted_game_is_hidden_kept_and_cannot_be_overwritten(self):
+        g = self.create()
+        self.put({**g, "id": "g2", "rev": 0, "name": "Bleibt"})
+        url = "/api/games/g1"
+        self.client.post("/api/logout")
+        self.assertEqual(self.client.delete(url, json={"rev": g["rev"]}).status_code, 401)
+        self.login()
+        self.assertEqual(self.client.delete(url, json={"rev": g["rev"] - 1}).status_code, 409)
+        self.assertEqual(self.client.delete(url, json={"rev": g["rev"]}).status_code, 200)
+
+        for listing in ("/api/games", "/api/games?full=1"):
+            self.assertEqual([x["id"] for x in self.client.get(listing).json], ["g2"])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        before = read_file()
+        for rev in (0, g["rev"], g["rev"] + 1):
+            self.assertEqual(self.put({**g, "rev": rev}).status_code, 404)
+            self.assertEqual(self.client.delete(url, json={"rev": rev}).status_code, 404)
+            self.assertEqual(self.client.delete(url + "/sets/s1", json={"rev": rev}).status_code, 404)
+        self.assertEqual(read_file(), before)
+        stored = json.loads(before.decode("utf-8"))["games"][0]
+        self.assertEqual(stored, {**g, "rev": g["rev"] + 1, "deleted": True})
+
     def test_corrupt_file_is_never_overwritten(self):
         with open(tracker.DATA_FILE, "w", encoding="utf-8") as f:
             f.write("{kaputt")
