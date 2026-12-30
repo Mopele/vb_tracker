@@ -25,7 +25,7 @@ const actionText = (a) => `${markName(playerById(a.player)?.name ?? '?')} – ${
 const usedPlayers = () => new Set(game.sets.flatMap((s) => s.points.flatMap((p) => p.actions.map((a) => a.player))));
 
 function route() {
-  const page = location.hash.match(/^#\/(me|players|compare|settings)(?:\/([^/]+))?(?:\/([^/]+))?$/);
+  const page = location.hash.match(/^#\/(me|players|compare|settings|report)(?:\/([^/]+))?(?:\/([^/]+))?$/);
   if (page) return { page: page[1], args: page.slice(2) };
   const m = location.hash.match(/^#\/g\/([\w-]+)(?:\/s\/([\w-]+))?(\/stats(?:\/p\/([\w-]+))?(\?from=match)?)?$/);
   return m ? { gid: m[1], sid: m[2], stats: !!m[3], pid: m[4], fromMatch: !!m[5] } : {};
@@ -419,14 +419,19 @@ const advancedCols = {
   'Ann→Ang': followUpRate('Annahme', 'attack'), 'Abw→Ang': followUpRate('Abwehr', 'attack'),
   'Abw→Zus': followUpRate('Abwehr', 'set'), 'Ann→Zus': followUpRate('Annahme', 'set'),
 };
+const advancedLegend = 'Anteil der Annahmen (Ann) bzw. Abwehraktionen (Abw), auf die im selben Ballbesitz ein Zuspiel (Zus) oder Angriff (Ang) der Mannschaft folgt, egal durch welchen Spieler.';
 const advancedStats = () => localStorage.getItem('advancedStats') === 'true';
 
-function advancedSection(rows, team) {
+function advancedTable(rows, team) {
   const relevant = rows.filter((r) => total(r.c.Annahme) || total(r.c.Abwehr));
+  return simpleTable('Erweitert', advancedCols, relevant, team, 'Keine Annahmen oder Abwehraktionen erfasst.');
+}
+
+function advancedSection(rows, team) {
   return `${toggleSwitch('advancedStats', 'Erweiterte Kennzahlen', advancedStats())}
     <div id="advancedTable" ${advancedStats() ? '' : 'hidden'}>
-      ${simpleTable('Erweitert', advancedCols, relevant, team, 'Keine Annahmen oder Abwehraktionen erfasst.')}
-      <p class="legend">Anteil der Annahmen (Ann) bzw. Abwehraktionen (Abw), auf die im selben Ballbesitz ein Zuspiel (Zus) oder Angriff (Ang) der Mannschaft folgt, egal durch welchen Spieler.</p>
+      ${advancedTable(rows, team)}
+      <p class="legend">${advancedLegend}</p>
     </div>`;
 }
 
@@ -725,18 +730,26 @@ function scoreCard(counts, player) {
 const participationLegend = '<b>Sätze</b> = Sätze mit mindestens einer erfassten Aktion des Spielers. Reine Einsätze ohne Aktion werden nicht erfasst.';
 
 function renderStats(set) {
+  const base = `#/g/${game.id}`;
+  const scope = scopeName(set);
+  const back = !set ? base : route().fromMatch ? statsUrl() : `${base}/s/${set.id}`;
+  const hasData = hasActions(game, set) || scoreProgress(set ? [set] : game.sets).us.length > 1;
+  $main.innerHTML = `<nav><a href="${back}">← Zurück</a>
+    ${hasData ? `<button data-do="pdf" data-name="${esc(`${game.name} ${scope}`)}">Als PDF exportieren</button>` : ''}</nav>
+    ${scopeLinks(set)}
+    ${matchReport(set)}
+    ${hasActions(game, set) ? statsLegend(!set) : ''}`;
+}
+
+// `full`: Fassung für den Gesamtbericht, immer mit erweiterten Kennzahlen und ohne Schalter.
+function matchReport(set, full = false) {
   const sets = set ? [set] : game.sets;
   const st = computeStats(game.players, sets);
   const rows = playerRows(st, (p) => playerLink(set, p));
   const score = scoreProgress(sets);
   const scorePlot = scoreChart(score);
-  const base = `#/g/${game.id}`;
   const scope = scopeName(set);
-  const back = !set ? base : route().fromMatch ? statsUrl() : `${base}/s/${set.id}`;
-  let html = `<nav><a href="${back}">← Zurück</a>
-    ${st.actions || scorePlot ? `<button data-do="pdf" data-name="${esc(`${game.name} ${scope}`)}">Als PDF exportieren</button>` : ''}</nav>
-    ${scopeLinks(set)}
-    <header><div><h1>${set ? scope : esc(game.name)}</h1>
+  let html = `<header><div><h1>${set ? scope : esc(game.name)}</h1>
       <dl>${set ? `<dt>Spiel</dt><dd>${esc(game.name)}</dd>` : ''}
         <dt>Datum</dt><dd>${fmtDate(game.date) || '–'}</dd>
         <dt>Punkte (Wir : Gegner)</dt><dd><b>${fmtScore(score.points)}</b></dd>
@@ -750,13 +763,13 @@ function renderStats(set) {
     ${score.points ? '' : '<p class="muted">Spielstand unbekannt: Für frühere Ballwechsel fehlen Punktgewinner.</p>'}`;
   html += st.actions ? `
     ${set ? '' : scoreCard(st.team.c)}
-    <p class="muted no-print">Namen antippen für den Spielerverlauf. Weitere Spalten durch seitliches Scrollen.</p>
+    ${full ? '' : '<p class="muted no-print">Namen antippen für den Spielerverlauf. Weitere Spalten durch seitliches Scrollen.</p>'}
     ${reportTable(scope, [...rows].sort(byBalance), st.team, set ? {} : { participation: { Sätze: (r) => r.sets } })}
     <div class="breakdown">${settingTable(rows, st.team)}${charts(st.team.c)}</div>
-    ${advancedSection(rows, st.team)}` : '<p>Noch keine Aktionen erfasst.</p>';
+    ${full ? advancedTable(rows, st.team) : advancedSection(rows, st.team)}` : '<p>Noch keine Aktionen erfasst.</p>';
   if (st.actions || scorePlot) html += `
     <details class="metrics" open><summary>Weitere Kennzahlen</summary>
-      ${st.actions ? chartSwitch() : ''}
+      ${st.actions && !full ? chartSwitch() : ''}
       <p class="legend">${scorePlot ? `Der Spielstand zählt ab ${set ? 'Satzbeginn' : 'Spielbeginn'} nur entschiedene Ballwechsel.` : ''}
         ${st.actions ? trendLegend() : ''}
         ${sets.length > 1 ? 'Gestrichelte senkrechte Linien markieren die Satzgrenzen.' : ''}</p>
@@ -765,18 +778,20 @@ function renderStats(set) {
       </div></section>
       ${passDistribution(st.players)}
     </details>`;
-  if (st.actions) html += `
-    <h2>Legende</h2><ul class="legend">
+  return html;
+}
+
+function statsLegend(participation) {
+  return `<h2>Legende</h2><ul class="legend">
       <li><b>tot</b> = Gesamtzahl · <b>pt</b> = Punkte (Ass, Angriffspunkt, Blockpunkt) · <b>err</b> = Fehler · <b>P-F</b> = Punkte − Fehler. Kein Spielstand.</li>
       <li><b>blo</b> = geblockt. Zählt bei Punkte als Fehler, im Angriff separat von err. <b>pt%</b> = pt / tot.</li>
       <li>${efficiencyLegend}</li>
       <li><b>Annahme:</b> neu = neutral · prf% = perfekt / tot · pos% = (perfekt + positiv) / tot. <b>.</b> = Null · <b>–</b> = nicht erfasst oder nicht berechenbar. Prozente gerundet.</li>
       <li><b>Abwehr:</b> pos% = (tot − err) / tot.</li>
       <li><b>Zuspiel:</b> prf% = blockfrei / tot · pos% = (blockfrei + fehlerfrei) / tot. Fehler = direkter Punktverlust allein durch das Zuspiel. Zus→Ang = Anteil der Zuspiele, auf die direkt ein Angriff folgt · Zus→Pkt. = Anteil, bei dem dieser Angriff punktet.</li>
-      ${set ? '' : `<li>${participationLegend}</li>`}
+      ${participation ? `<li>${participationLegend}</li>` : ''}
       <li><b>Passverteilung:</b> Anteil der Angriffe nach Position und nach Spieler. Jeder Angriff zählt als Pass auf den Angreifer, auch ohne erfasstes Zuspiel. Die Position ist die aktuell beim Spieler eingetragene.</li>
     </ul>`;
-  $main.innerHTML = html;
 }
 
 function playerOverview(set, player) {
@@ -842,21 +857,28 @@ function renderPlayerTrend(sourceSet, pid) {
 
 // ---------- Spielübergreifende Ansichten ----------
 const homeLink = '<nav><a href="#/">← Übersicht</a></nav>';
-const gameTitle = (g) => `<span>${esc(g.name)}</span>${g.date ? `<small>${fmtDate(g.date)}</small>` : ''}`;
-const hasActions = (g) => g.sets.some((s) => s.points.some((p) => p.actions.length));
+const gameTitle = (g) => `<span class="game-name">${esc(g.name)}</span>${g.date ? `<small>${fmtDate(g.date)}</small>` : ''}`;
+const hasActions = (g, set) => (set ? [set] : g.sets).some((s) => s.points.some((p) => p.actions.length));
+const playableGames = () => allGames.filter((g) => hasActions(g) || scoreProgress(g.sets).us.length > 1);
 const participationCols = { Spiele: (r) => r.games, Sätze: (r) => r.sets };
 
 function renderAllPlayers(player) {
   if (player) return renderPerson(player, '<nav><a href="#/players">← Alle Spieler</a></nav>');
   const st = cumulativeStats(allGames);
-  const rows = playerRows(st, (p) => `<a href="#/players/${encodeURIComponent(p.id)}" title="${esc(playerLabel(p))}"><span>${esc(p.name)}</span>${positionSuffix(p)}</a>`);
   $main.innerHTML = `${homeLink}<h1>Alle Spieler</h1>
     ${st.actions ? `<p class="muted">Summen über ${st.team.games} ${st.team.games === 1 ? 'Spiel' : 'Spiele'} mit ${st.team.sets} ${st.team.sets === 1 ? 'Satz' : 'Sätzen'}. Namen antippen für die Werte je Spiel.</p>
-    ${reportTable('Alle Spiele', [...rows].sort(byBalance), st.team, { participation: participationCols })}
-    <div class="breakdown">${settingTable(rows, st.team)}${charts(st.team.c)}</div>
-    ${advancedSection(rows, st.team)}
-    <p class="legend">${participationLegend} Spieler werden über ihren Namen zusammengeführt. Unterschiedliche Schreibweisen gelten als verschiedene Spieler.</p>`
+    ${allPlayersReport(st)}
+    <p class="legend">${participationLegend} ${mergeLegend}</p>`
     : '<p>Noch keine Aktionen erfasst.</p>'}`;
+}
+
+const mergeLegend = 'Spieler werden über ihren Namen zusammengeführt. Unterschiedliche Schreibweisen gelten als verschiedene Spieler.';
+
+function allPlayersReport(st, full = false) {
+  const rows = playerRows(st, (p) => `<a href="#/players/${encodeURIComponent(p.id)}" title="${esc(playerLabel(p))}"><span>${esc(p.name)}</span>${positionSuffix(p)}</a>`);
+  return `${reportTable('Alle Spiele', [...rows].sort(byBalance), st.team, { participation: participationCols })}
+    <div class="breakdown">${settingTable(rows, st.team)}${charts(st.team.c)}</div>
+    ${full ? advancedTable(rows, st.team) : advancedSection(rows, st.team)}`;
 }
 
 function renderMe() {
@@ -921,7 +943,7 @@ function comparisonGrid(list) {
 
 function renderCompare(a, b) {
   const all = a === 'all';
-  const playable = allGames.filter((g) => hasActions(g) || scoreProgress(g.sets).us.length > 1);
+  const playable = playableGames();
   const head = `${homeLink}<h1>Spiele vergleichen</h1><div class="chips">
     <a class="btn" href="#/compare" ${all ? '' : 'aria-current="page"'}>Zwei Spiele</a>
     <a class="btn" href="#/compare/all" ${all ? 'aria-current="page"' : ''}>Alle Spiele</a></div>`;
@@ -940,15 +962,50 @@ function renderCompare(a, b) {
       ${chartInfo}${comparisonGrid([first, second])}`;
     return;
   }
-  const st = cumulativeStats(playable);
-  const rows = playable.map((g) => ({
+  $main.innerHTML = `${head}<p class="muted">Neuestes Spiel zuerst. Spiele ohne erfasste Daten fehlen.</p>
+    ${allGamesReport(playable)}
+    ${chartInfo}${comparisonGrid(playable)}`;
+}
+
+function allGamesReport(list, full = false) {
+  const { team } = cumulativeStats(list);
+  const rows = list.map((g) => ({
     ...cumulativeStats([g]).team, label: `<a href="#/g/${g.id}/stats" title="${esc(g.name)}">${gameTitle(g)}</a>`,
   }));
-  $main.innerHTML = `${head}<p class="muted">Neuestes Spiel zuerst. Spiele ohne erfasste Daten fehlen.</p>
-    ${reportTable('Mannschaft', rows, st.team, { first: 'Spiel', participation: { Sätze: (r) => r.sets } })}
-    <h2>Zuspiel</h2>${settingTable(rows, st.team)}
-    ${advancedSection(rows, st.team)}
-    ${chartInfo}${comparisonGrid(playable)}`;
+  return `${reportTable('Mannschaft', rows, team, { first: 'Spiel', participation: { Sätze: (r) => r.sets } })}
+    <h2>Zuspiel</h2>${settingTable(rows, team)}
+    ${full ? `<h2>Erweiterte Kennzahlen</h2>${advancedTable(rows, team)}` : advancedSection(rows, team)}`;
+}
+
+// Die Spielauswertung arbeitet mit dem geöffneten Spiel, deshalb wird es hier kurz gesetzt.
+function fullMatchReport(g) {
+  const before = game;
+  game = g;
+  try {
+    return matchReport(null, true);
+  } finally {
+    game = before;
+  }
+}
+
+function renderFullReport() {
+  const list = playableGames();
+  const back = '<a href="#/settings">← Einstellungen</a>';
+  if (!list.length) {
+    $main.innerHTML = `<nav>${back}</nav><h1>Gesamtbericht</h1><p>Noch keine Daten erfasst.</p>`;
+    return;
+  }
+  const st = cumulativeStats(list);
+  const today = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  $main.innerHTML = `<nav>${back}<button data-do="pdf" data-name="Volleyball Gesamtbericht ${today}">Als PDF exportieren</button></nav>
+    ${chartSwitch()}
+    <h1>Gesamtbericht</h1>
+    <p class="muted">Stand ${today} · Spiele: ${list.length} · Sätze: ${st.team.sets} · Aktionen: ${st.actions}</p>
+    ${st.actions ? `<h2>Alle Spieler</h2>${allPlayersReport(st, true)}` : ''}
+    <section class="report-part"><h1>Alle Spiele</h1>${allGamesReport(list, true)}</section>
+    ${list.map((g) => `<section class="report-part">${fullMatchReport(g)}</section>`).join('')}
+    <section class="report-part">${statsLegend(true)}
+      <ul class="legend"><li><b>Erweitert:</b> ${advancedLegend}</li><li>${mergeLegend}</li></ul></section>`;
 }
 
 function renderSettings() {
@@ -963,6 +1020,9 @@ function renderSettings() {
     </form>
     <p class="muted">${!session.name ? 'Dein Name wird überall hervorgehoben und für „Meine Stats“ verwendet. Er wird nur als Cookie in diesem Browser gespeichert.'
       : `Gespeichert: ${markName(session.name)}${known ? '' : ' · Dieser Name kommt noch in keinem Spiel vor.'} Zum Entfernen das Feld leeren und speichern.`}</p>
+    <h2>Gesamtbericht</h2>
+    <p class="muted">Alle Spieler und alle Spiele mit allgemeinen und erweiterten Kennzahlen sowie allen Diagrammen je Spiel in einer PDF-Datei.</p>
+    ${playableGames().length ? '<button class="wide" data-do="fullReport">Gesamtbericht als PDF exportieren</button>' : '<p>Noch keine Daten erfasst.</p>'}
     <h2>Admin</h2>
     ${session.admin ? '<p>Angemeldet. Du kannst Spiele bearbeiten.</p><button data-do="logout">Abmelden</button>' : `<form id="login" class="stack">
       <input name="username" placeholder="Benutzername" aria-label="Benutzername" autocomplete="username" autocapitalize="none" required>
@@ -971,7 +1031,7 @@ function renderSettings() {
     </form>`}`;
 }
 
-const pages = { me: renderMe, players: renderAllPlayers, compare: renderCompare, settings: renderSettings };
+const pages = { me: renderMe, players: renderAllPlayers, compare: renderCompare, settings: renderSettings, report: renderFullReport };
 
 async function changeSession(url, body) {
   const view = navigationId;
@@ -1109,6 +1169,13 @@ const actions = {
       const draft = currentSet(g);
       draft.points = draft.points.filter((p) => p.id !== last.id);
     })) delete redo[last.id];
+  },
+  // Ohne Umweg über `hashchange`, damit der Druckdialog noch zum Antippen gehört (nötig für Safari).
+  fullReport() {
+    history.pushState(null, '', '#/report');
+    render();
+    window.scrollTo(0, 0);
+    $main.querySelector('[data-do="pdf"]').click();
   },
   // Druckdialog des Browsers; dort "Als PDF sichern". Der Titel wird als Dateiname vorgeschlagen.
   pdf({ name }) {
