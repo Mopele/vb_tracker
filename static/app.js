@@ -2,6 +2,8 @@
 const $main = document.getElementById('main');
 let games = [];
 let game = null;
+let allGames = []; // vollständige Spiele, neueste zuerst; nur für spielübergreifende Ansichten geladen
+let session = { admin: false, name: '' };
 let navigationId = 0; // Späte Antworten dürfen keine neuere Ansicht überschreiben.
 let busy = false; // verhindert parallele Speichervorgänge (Doppeltipp)
 let selected = null; // ausgewählter Spieler in der Erfassung
@@ -15,11 +17,16 @@ const fmtScore = (pair) => pair ? pair.join(':') : '–';
 const playerById = (id, g = game) => g.players.find((p) => p.id === id);
 const positionSuffix = (p) => p.position ? ` (${p.position})` : '';
 const playerLabel = (p) => p.name + positionSuffix(p);
+const byDate = (a, b) => b.date.localeCompare(a.date);
+const isMe = (name) => !!session.name && nameKey(name) === nameKey(session.name);
+const markName = (name) => isMe(name) ? `<mark class="me">${esc(name)}</mark>` : esc(name);
 const scoreLevel = () => game.scoreLevel ?? 'amateur';
-const actionText = (a) => `${esc(playerById(a.player)?.name)} – ${a.type}: ${resultLabel(a.type, a.result)}`;
+const actionText = (a) => `${markName(playerById(a.player)?.name ?? '?')} – ${a.type}: ${resultLabel(a.type, a.result)}`;
 const usedPlayers = () => new Set(game.sets.flatMap((s) => s.points.flatMap((p) => p.actions.map((a) => a.player))));
 
 function route() {
+  const page = location.hash.match(/^#\/(me|players|compare|settings)(?:\/([^/]+))?(?:\/([^/]+))?$/);
+  if (page) return { page: page[1], args: page.slice(2) };
   const m = location.hash.match(/^#\/g\/([\w-]+)(?:\/s\/([\w-]+))?(\/stats(?:\/p\/([\w-]+))?(\?from=match)?)?$/);
   return m ? { gid: m[1], sid: m[2], stats: !!m[3], pid: m[4], fromMatch: !!m[5] } : {};
 }
@@ -38,22 +45,27 @@ async function api(method, url, body) {
 }
 
 // Änderung auf einer Kopie ausführen, speichern und erst nach Erfolg übernehmen.
-async function update(change) {
+function update(change) {
+  const draft = JSON.parse(JSON.stringify(game));
+  change(draft);
+  return save('PUT', `/api/games/${draft.id}`, draft);
+}
+
+async function save(method, url, body) {
   if (busy) return false;
   const view = navigationId;
   busy = true;
   document.body.classList.add('busy');
-  const draft = JSON.parse(JSON.stringify(game));
-  change(draft);
   let current = game;
   try {
-    current = await api('PUT', `/api/games/${draft.id}`, draft);
+    current = await api(method, url, body);
     return view === navigationId;
   } catch (e) {
+    if (e.status === 401) session.admin = false;
     alert(e.message);
     if (e.status === 409 && view === navigationId) {
       try {
-        current = await api('GET', `/api/games/${draft.id}`);
+        current = await api('GET', `/api/games/${game.id}`);
       } catch (reloadError) {
         alert(reloadError.message);
       }
@@ -79,13 +91,17 @@ async function navigate() {
   const loadList = !r.gid || !games.some((g) => g.id === r.gid);
   $main.inert = true;
   try {
-    const [list, current] = await Promise.all([
+    const [list, current, full, user] = await Promise.all([
       loadList ? api('GET', '/api/games') : games,
       r.gid ? api('GET', `/api/games/${r.gid}`) : null,
+      r.page ? api('GET', '/api/games?full=1') : [],
+      api('GET', '/api/session'),
     ]);
     if (view !== navigationId) return;
     games = list;
     game = current;
+    allGames = full.sort(byDate);
+    session = user;
   } catch (e) {
     if (view !== navigationId) return;
     $main.innerHTML = `<p class="error">${esc(e.message)}</p><a class="btn" href="#/">Zur Übersicht</a>`;
@@ -101,7 +117,7 @@ async function navigate() {
 function renderRecentGames() {
   const summary = game && games.find((g) => g.id === game.id);
   if (summary) summary.name = game.name;
-  const recent = [...games].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
+  const recent = [...games].sort(byDate).slice(0, 3);
   document.getElementById('recentGames').innerHTML = recent.map((g) => `
     <a href="#/g/${g.id}" title="${esc(g.name)}" ${g.id === game?.id ? 'aria-current="location"' : ''}>
       <span>${esc(g.name)}</span>${g.date ? `<small>${fmtDate(g.date)}</small>` : ''}
@@ -110,7 +126,8 @@ function renderRecentGames() {
 
 function render() {
   const r = route();
-  $main.classList.toggle('report', !!r.stats);
+  $main.classList.toggle('report', !!r.stats || (!!r.page && r.page !== 'settings'));
+  if (r.page) return pages[r.page](...r.args);
   if (!r.gid) return renderHome();
   const set = r.sid && currentSet();
   if (r.sid && !set) {
@@ -133,16 +150,24 @@ function homeGame(g) {
   </a>`;
 }
 
+const loginHint = '<p class="muted">Nur Ansicht. Zum Bearbeiten in den <a href="#/settings">Einstellungen</a> als Admin anmelden.</p>';
+
 function renderHome() {
   const now = new Date();
   const today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   $main.innerHTML = `
     <h1>Volleyball-Tracker</h1>
-    <form id="newGame" class="stack">
+    <div class="menu">
+      <a class="btn" href="#/me">Meine Stats</a>
+      <a class="btn" href="#/players">Alle Spieler</a>
+      <a class="btn" href="#/compare">Spiele vergleichen</a>
+      <a class="btn" href="#/settings">Einstellungen</a>
+    </div>
+    ${session.admin ? `<form id="newGame" class="stack">
       <input name="name" placeholder="Spielname, z. B. TSG – SC Potsdam" maxlength="80" required>
       <input name="date" type="date" value="${today}" aria-label="Datum (optional)">
       <button class="primary">Neues Spiel anlegen</button>
-    </form>
+    </form>` : loginHint}
     <h2>Spiele</h2>
     ${games.map(homeGame).join('') || '<p class="muted">Noch keine Spiele vorhanden.</p>'}`;
 }
@@ -160,7 +185,8 @@ function renderGame(editName = false) {
   const used = usedPlayers();
   const base = `#/g/${game.id}`;
   const { results } = scoreProgress(game.sets);
-  const others = games.filter((g) => g.id !== game.id).sort((a, b) => b.date.localeCompare(a.date));
+  const others = games.filter((g) => g.id !== game.id).sort(byDate);
+  const { admin } = session;
   $main.innerHTML = `
     ${editName ? `<form id="renameGame" class="stack">
       <label for="gameName">Spielname</label>
@@ -171,7 +197,7 @@ function renderGame(editName = false) {
       </div>
     </form>` : `<div class="row game-title">
       <h1 class="grow">${esc(game.name)}</h1>
-      <button data-do="renameGame">Umbenennen</button>
+      ${admin ? '<button data-do="renameGame">Umbenennen</button>' : ''}
     </div>`}
     <p class="muted">${fmtDate(game.date)}</p>
     <h2>Sätze</h2>
@@ -179,12 +205,19 @@ function renderGame(editName = false) {
       <div class="row">
         <a class="item grow" href="${base}/s/${s.id}"><b>Satz ${i + 1} · ${fmtScore(results[i])}</b><span>${s.status === 'open' ? 'läuft' : 'beendet'} · ${playedPoints(s).length} Ballwechsel</span></a>
         <a class="btn" href="${base}/s/${s.id}/stats">Auswertung</a>
+        ${admin ? `<button class="danger" data-do="deleteSet" data-id="${s.id}" aria-label="Satz ${i + 1} löschen" title="Satz löschen">🗑</button>` : ''}
       </div>`).join('')}
-    ${game.sets.length >= 5 ? '<p class="muted">Maximal 5 Sätze erreicht.</p>'
+    ${!admin ? loginHint : game.sets.length >= 5 ? '<p class="muted">Maximal 5 Sätze erreicht.</p>'
       : game.players.length ? `<button class="primary wide" data-do="newSet">Satz ${game.sets.length + 1} starten</button>`
       : '<p class="muted">Zuerst Spieler anlegen, dann einen Satz starten.</p>'}
     ${game.sets.length ? `<a class="btn wide" href="${base}/stats">Spielauswertung</a>` : ''}
-    <label class="score-level">Vergleichsniveau für dieses Spiel
+    ${admin ? gameSettings(used, others) : `<p class="muted">Vergleichsniveau: ${SCORE_LEVELS[scoreLevel()].name}</p>
+    <h2>Spieler</h2>
+    ${game.players.map((p) => `<div class="log">${markName(p.name)}${positionSuffix(p)}</div>`).join('') || '<p class="muted">Noch keine Spieler.</p>'}`}`;
+}
+
+function gameSettings(used, others) {
+  return `<label class="score-level">Vergleichsniveau für dieses Spiel
       <select id="scoreLevel">
         ${Object.entries(SCORE_LEVELS).map(([key, level]) =>
           `<option value="${key}" ${scoreLevel() === key ? 'selected' : ''}>${level.name}</option>`).join('')}
@@ -194,7 +227,7 @@ function renderGame(editName = false) {
     <p class="muted">Position antippen, zum Abwählen erneut antippen.</p>
     ${game.players.map((p) => `
       <div class="row player-edit">
-        <input class="grow" value="${esc(p.name)}" maxlength="40" data-rename="${p.id}" aria-label="Spielername">
+        <input class="grow${isMe(p.name) ? ' me' : ''}" value="${esc(p.name)}" maxlength="40" data-rename="${p.id}" aria-label="Spielername">
         ${positionButtons(p)}
         <button data-do="removePlayer" data-id="${p.id}" ${used.has(p.id) ? 'disabled' : ''}>Entfernen</button>
       </div>`).join('')}
@@ -256,12 +289,13 @@ function renderSet(set) {
   const no = game.sets.indexOf(set) + 1;
   const score = fmtScore(scoreProgress([set]).points);
   let html = `<nav><a href="#/g/${game.id}">← Spiel</a><b>Satz ${no}</b><a href="#/g/${game.id}/s/${set.id}/stats">Auswertung</a></nav>`;
-  if (set.status === 'closed') {
+  if (set.status === 'closed' || !session.admin) {
+    const closed = set.status === 'closed';
     $main.innerHTML = html + `
-      <p class="notice">Satz beendet · Wir : Gegner <b>${score}</b> · schreibgeschützt</p>
-      <button class="wide" data-do="reopen">Satz wieder öffnen</button>
+      <p class="notice">Satz ${closed ? 'beendet' : 'läuft'} · Wir : Gegner <b>${score}</b> · ${closed ? 'schreibgeschützt' : 'nur Ansicht'}</p>
+      ${session.admin ? '<button class="wide" data-do="reopen">Satz wieder öffnen</button>' : loginHint}
       <h2>Verlauf</h2>
-      ${set.points.map((p, i) => `<div class="log"><b>Punkt ${i + 1}${p.won === undefined ? '' : p.won ? ' · Wir' : ' · Gegner'}:</b> ${p.actions.map(actionText).join(' · ') || '<span class="muted">keine Aktion</span>'}</div>`).join('')}`;
+      ${playedPoints(set).map((p, i) => `<div class="log"><b>Punkt ${i + 1}${p.won === undefined ? '' : p.won ? ' · Wir' : ' · Gegner'}:</b> ${p.actions.map(actionText).join(' · ') || '<span class="muted">keine Aktion</span>'}</div>`).join('')}`;
     return;
   }
   const point = currentPoint();
@@ -277,7 +311,7 @@ function renderSet(set) {
     </div>`;
   } else {
     html += `<div class="players">${[...game.players].sort(byName).map((p) =>
-      `<button data-do="select" data-id="${p.id}" ${p.position ? `class="pos-${p.position}"` : ''}>${esc(p.name)}</button>`).join('')}</div>`;
+      `<button data-do="select" data-id="${p.id}" class="${p.position ? `pos-${p.position}` : ''}${isMe(p.name) ? ' me' : ''}">${esc(p.name)}</button>`).join('')}</div>`;
   }
   html += point.actions.length
     ? `<ol class="actions">${point.actions.map((a) => `<li>${actionText(a)}</li>`).join('')}</ol>`
@@ -311,13 +345,14 @@ const chartLegend = (stacked) => stacked
 const trendLegend = () => `Die P-F-Linie zeigt die Bilanz aus direkten Punkten minus Fehlern ab 0.
   <span class="chart-legend">${chartLegend(stackedCharts())}</span>`;
 
-function chartSwitch() {
+function toggleSwitch(id, label, checked) {
   return `<label class="chart-switch no-print">
-    Gestapelte Diagramme
-    <input type="checkbox" role="switch" id="stackedCharts" ${stackedCharts() ? 'checked' : ''}>
+    ${label}
+    <input type="checkbox" role="switch" id="${id}" ${checked ? 'checked' : ''}>
     <span aria-hidden="true"></span>
   </label>`;
 }
+const chartSwitch = () => toggleSwitch('stackedCharts', 'Gestapelte Diagramme', stackedCharts());
 
 const serveEff = (a) => percentage(a.Ass - a.Fehler, total(a));
 const attackCols = {
@@ -339,31 +374,58 @@ function scopeLinks(set) {
     `<a class="btn" ${s === (set || null) ? 'aria-current="page"' : ''} href="${statsUrl(s)}">${scopeName(s)}</a>`).join('')}</div>`;
 }
 
-function reportTable(st, set) {
-  const players = [...st.players].sort((a, b) => balanceOf(b.c) - balanceOf(a.c));
-  const row = (name, c) => `<tr><th scope="row">${name}</th>${reportGroups.map(([type, cols]) =>
-    Object.values(cols).map((fn, i) => `<td${i ? '' : ' class="divider"'}>${displayValue(fn(type === 'Punkte' ? c : c[type]))}</td>`).join('')
-  ).join('')}</tr>`;
-  return `<div class="scroll"><table aria-label="${scopeName(set)}">
-    <thead><tr><th>${scopeName(set)}</th>${reportGroups.map(([name, cols]) =>
+const byBalance = (a, b) => balanceOf(b.c) - balanceOf(a.c);
+const playerRows = (st, link) => st.players.map((p) => ({ ...p, label: link(p), me: isMe(p.name) }));
+const tableRow = (r, cells) => `<tr${r.me ? ' class="me"' : ''}><th scope="row">${r.label}</th>${cells}</tr>`;
+
+// `participation`: zusätzliche Spalten zur Teilnahme, z. B. gespielte Sätze.
+function reportTable(title, rows, team, { first = 'Spieler', participation } = {}) {
+  const groups = participation ? [['Teilnahme', participation], ...reportGroups] : reportGroups;
+  const source = (r, type) => ({ Teilnahme: r, Punkte: r.c })[type] ?? r.c[type];
+  const row = (r) => tableRow(r, groups.map(([type, cols]) =>
+    Object.values(cols).map((fn, i) => `<td${i ? '' : ' class="divider"'}>${displayValue(fn(source(r, type)))}</td>`).join('')).join(''));
+  return `<div class="scroll"><table aria-label="${esc(title)}">
+    <thead><tr><th>${esc(title)}</th>${groups.map(([name, cols]) =>
       `<th class="divider" colspan="${Object.keys(cols).length}" scope="colgroup">${name}</th>`).join('')}</tr>
-    <tr><th>Spieler</th>${reportGroups.map(([, cols]) => Object.keys(cols).map((h, i) =>
+    <tr><th>${first}</th>${groups.map(([, cols]) => Object.keys(cols).map((h, i) =>
       `<th scope="col"${i ? '' : ' class="divider"'}>${h}</th>`).join('')).join('')}</tr></thead>
-    <tbody>${players.map((p) => row(playerLink(set, p), p.c)).join('')}</tbody>
-    <tfoot>${row('Ges.', st.team.c)}</tfoot>
+    <tbody>${rows.map(row).join('')}</tbody>
+    <tfoot>${row({ ...team, label: 'Ges.', me: false })}</tfoot>
   </table></div>`;
 }
 
-function settingTable(st, set) {
-  const players = st.players.filter((p) => total(p.c.Zuspiel));
-  const row = (label, a) => `<tr><th scope="row">${label}</th><td>${total(a)}</td><td>${a.Blockfrei}</td><td>${a.Fehlerfrei}</td>
-    <td>${a.Fehler}</td><td>${formatPct(settingPerfect(a))}</td><td>${formatPct(settingPos(a))}</td></tr>`;
-  return `<div class="scroll"><table aria-label="Zuspiel">
-    <thead><tr><th>Zuspiel</th><th>tot</th><th>Blockfrei</th><th>Fehlerfrei</th><th>err</th><th>prf%</th><th>pos%</th></tr></thead>
-    <tbody>${players.map((p) => row(playerLink(set, p), p.c.Zuspiel)).join('')
-      || '<tr><td colspan="7">Keine Zuspiele erfasst.</td></tr>'}</tbody>
-    ${players.length ? `<tfoot>${row('Ges.', st.team.c.Zuspiel)}</tfoot>` : ''}
+function simpleTable(title, cols, rows, team, emptyText) {
+  const row = (r) => tableRow(r, Object.values(cols).map((fn) => `<td>${fn(r)}</td>`).join(''));
+  const heads = Object.keys(cols);
+  return `<div class="scroll"><table aria-label="${title}">
+    <thead><tr><th>${title}</th>${heads.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(row).join('') || `<tr><td colspan="${heads.length + 1}">${emptyText}</td></tr>`}</tbody>
+    ${rows.length ? `<tfoot>${row({ ...team, label: 'Ges.', me: false })}</tfoot>` : ''}
   </table></div>`;
+}
+
+const settingCols = {
+  tot: (r) => total(r.c.Zuspiel), Blockfrei: (r) => r.c.Zuspiel.Blockfrei, Fehlerfrei: (r) => r.c.Zuspiel.Fehlerfrei,
+  err: (r) => r.c.Zuspiel.Fehler,
+  'prf%': (r) => formatPct(settingPerfect(r.c.Zuspiel)), 'pos%': (r) => formatPct(settingPos(r.c.Zuspiel)),
+  'Zus→Ang': followUpRate('Zuspiel', 'attack'), 'Zus→Pkt.': followUpRate('Zuspiel', 'point'),
+};
+const settingTable = (rows, team) =>
+  simpleTable('Zuspiel', settingCols, rows.filter((r) => total(r.c.Zuspiel)), team, 'Keine Zuspiele erfasst.');
+
+const advancedCols = {
+  'Ann→Ang': followUpRate('Annahme', 'attack'), 'Abw→Ang': followUpRate('Abwehr', 'attack'),
+  'Abw→Zus': followUpRate('Abwehr', 'set'), 'Ann→Zus': followUpRate('Annahme', 'set'),
+};
+const advancedStats = () => localStorage.getItem('advancedStats') === 'true';
+
+function advancedSection(rows, team) {
+  const relevant = rows.filter((r) => total(r.c.Annahme) || total(r.c.Abwehr));
+  return `${toggleSwitch('advancedStats', 'Erweiterte Kennzahlen', advancedStats())}
+    <div id="advancedTable" ${advancedStats() ? '' : 'hidden'}>
+      ${simpleTable('Erweitert', advancedCols, relevant, team, 'Keine Annahmen oder Abwehraktionen erfasst.')}
+      <p class="legend">Anteil der Annahmen (Ann) bzw. Abwehraktionen (Abw), auf die im selben Ballbesitz ein Zuspiel (Zus) oder Angriff (Ang) der Mannschaft folgt, egal durch welchen Spieler.</p>
+    </div>`;
 }
 
 function trendSvg(label, setEnds, [min, max], percent, draw) {
@@ -488,12 +550,15 @@ const trendRates = {
   Zuspiel: { 'pos%': settingPos, 'prf%': settingPerfect },
 };
 
-function trendCurves({ balance, series, counts: c, setEnds, contacts }, player) {
+const trendCurves = (trend, player) => Object.values(trendCharts(trend, player)).join('');
+
+// Diagramme je Kategorie; ohne Kontakte ein leerer Eintrag.
+function trendCharts({ balance, series, counts: c, setEnds, contacts }, player) {
   const stacked = stackedCharts();
   const final = balance.at(-1);
   const pf = lineChart('P-F', [{ label: `${final > 0 ? '+' : ''}${final}`, values: balance }],
     setEnds, [Math.min(-1, ...balance), Math.max(1, ...balance)]);
-  return pf + Object.entries(trendRates).map(([type, rates]) => {
+  const chart = (type, rates) => {
     const n = total(c[type]);
     if (!n || (type === 'Abwehr' && player?.position === 'MB')) return '';
     const prefix = type === 'Aufschlag' ? `${c[type].Fehler}/${n} · ` : '';
@@ -504,11 +569,13 @@ function trendCurves({ balance, series, counts: c, setEnds, contacts }, player) 
     if (stacked) return stackedChart(type, lines.map((line) => line.label).join(' · '), series[type], setEnds, contacts);
     const low = lines.some((line) => line.values.some((v) => v < 0)) ? -100 : 0;
     return lineChart(type, lines, setEnds, [low, 100], true, type === 'Annahme' && player ? contacts : null);
-  }).join('');
+  };
+  return { 'P-F': pf, ...Object.fromEntries(Object.entries(trendRates).map(([type, rates]) => [type, chart(type, rates)])) };
 }
 
 function changeChartMode(stacked) {
   localStorage.setItem(chartModeKey(), String(stacked));
+  if (route().page) return render();
   $main.querySelector('.chart-legend').textContent = chartLegend(stacked);
   const player = playerById(route().pid);
   for (const panel of $main.querySelectorAll('.curves:not(.pies)')) {
@@ -530,7 +597,7 @@ function pieChart(title, slices) {
     return `${+(45 * Math.cos(angle)).toFixed(2)} ${+(45 * Math.sin(angle)).toFixed(2)}`;
   };
   let before = 0, edge = 0;
-  const parts = slices.map(({ label, n, color }) => {
+  const parts = slices.map(({ label, n, color, me }) => {
     const from = before / sum;
     before += n;
     // Gerundete Grenzen statt einzelner Anteile ergeben zusammen immer 100 %.
@@ -539,7 +606,7 @@ function pieChart(title, slices) {
     const tip = `<title>${esc(label)}: ${n} von ${sum} (${pct}%)</title>`;
     const shape = n === sum ? `<circle r="45" fill="${color}">${tip}</circle>`
       : `<path d="M0 0L${at(from)}A45 45 0 ${n / sum > 0.5 ? 1 : 0} 1 ${at(before / sum)}Z" fill="${color}" stroke="white" stroke-width=".8">${tip}</path>`;
-    return { shape, key: `<span><i style="background:${color}"></i>${esc(label)} ${n} · ${pct}%</span>` };
+    return { shape, key: `<span${me ? ' class="me"' : ''}><i style="background:${color}"></i>${esc(label)} ${n} · ${pct}%</span>` };
   });
   return `<figure class="curve pie"><figcaption>${title}<strong>${sum} Angriffe</strong></figcaption>
     <div class="pie-body"><svg viewBox="-50 -50 100 100" role="img" aria-label="${title}">${parts.map((p) => p.shape).join('')}</svg>
@@ -547,21 +614,24 @@ function pieChart(title, slices) {
 }
 
 // Passverteilung: Jeder Angriff zählt als Pass auf den Angreifer, auch ohne erfasstes Zuspiel.
-function passDistribution(players) {
+function passCharts(players) {
   const attackers = players.map((p) => ({ ...p, n: total(p.c.Angriff) })).filter((p) => p.n)
     .sort((a, b) => b.n - a.n || byName(a, b));
-  if (!attackers.length) return '';
+  if (!attackers.length) return [];
   const byPosition = Object.entries(POSITION_COLORS).map(([code, color]) => ({
     label: code ? POSITIONS[code].name : 'ohne Position', color,
     n: attackers.filter((p) => (p.position ?? '') === code).reduce((s, p) => s + p.n, 0),
   })).filter((s) => s.n);
   const top = attackers.slice(0, attackers.length > PLAYER_COLORS.length ? PLAYER_COLORS.length - 1 : PLAYER_COLORS.length);
-  const byPlayer = top.map((p, i) => ({ label: playerLabel(p), n: p.n, color: PLAYER_COLORS[i] }));
+  const byPlayer = top.map((p, i) => ({ label: playerLabel(p), n: p.n, color: PLAYER_COLORS[i], me: isMe(p.name) }));
   const rest = attackers.slice(top.length).reduce((s, p) => s + p.n, 0);
   if (rest) byPlayer.push({ label: 'Übrige', n: rest, color: '#94a3b8' });
-  return `<section class="team-trends"><h3>Passverteilung</h3><div class="curves pies">
-    ${pieChart('Nach Position', byPosition)}${pieChart('Nach Spieler', byPlayer)}
-  </div></section>`;
+  return [pieChart('Nach Position', byPosition), pieChart('Nach Spieler', byPlayer)];
+}
+
+function passDistribution(players) {
+  const pies = passCharts(players).join('');
+  return pies && `<section class="team-trends"><h3>Passverteilung</h3><div class="curves pies">${pies}</div></section>`;
 }
 
 function radarChart(axes) {
@@ -592,7 +662,9 @@ function radarChart(axes) {
   </svg>`;
 }
 
-function charts(c, hideEmpty = false) {
+const charts = (c, hideEmpty) => qualityCharts(c, hideEmpty).join('');
+
+function qualityCharts(c, hideEmpty = false) {
   const axes = [
     ['Ang', attackPos(c.Angriff)], ['Auf', servePos(c.Aufschlag)], ['Ann', receptionPos(c.Annahme)],
     ['Abw', defensePos(c.Abwehr)], ['Blo', blockPos(c.Block)], ['Zus', settingPos(c.Zuspiel)],
@@ -608,7 +680,7 @@ function charts(c, hideEmpty = false) {
       return `<div><span>${formatPct(value)}</span><div class="axis"><i style="height:${Math.abs(n) / 2}%;${n < 0 ? 'top:50%;background:#d83a32' : 'bottom:50%'}"></i></div>${type}</div>`;
     }).join('')}</div><figcaption>Effizienz</figcaption></figure>`;
   const hasValue = (values) => !hideEmpty || values.some((v) => v !== null);
-  return (hasValue(axes.map(([, value]) => value)) ? positivity : '') + (hasValue(Object.values(eff)) ? efficiency : '');
+  return [hasValue(axes.map(([, value]) => value)) ? positivity : '', hasValue(Object.values(eff)) ? efficiency : ''];
 }
 
 function scoreCard(counts, player) {
@@ -648,9 +720,12 @@ function scoreCard(counts, player) {
   </div>`;
 }
 
+const participationLegend = '<b>Sätze</b> = Sätze mit mindestens einer erfassten Aktion des Spielers. Reine Einsätze ohne Aktion werden nicht erfasst.';
+
 function renderStats(set) {
   const sets = set ? [set] : game.sets;
   const st = computeStats(game.players, sets);
+  const rows = playerRows(st, (p) => playerLink(set, p));
   const score = scoreProgress(sets);
   const scorePlot = scoreChart(score);
   const base = `#/g/${game.id}`;
@@ -674,8 +749,9 @@ function renderStats(set) {
   html += st.actions ? `
     ${set ? '' : scoreCard(st.team.c)}
     <p class="muted no-print">Namen antippen für den Spielerverlauf. Weitere Spalten durch seitliches Scrollen.</p>
-    ${reportTable(st, set)}
-    <div class="breakdown">${settingTable(st, set)}${charts(st.team.c)}</div>` : '<p>Noch keine Aktionen erfasst.</p>';
+    ${reportTable(scope, [...rows].sort(byBalance), st.team, set ? {} : { participation: { Sätze: (r) => r.sets } })}
+    <div class="breakdown">${settingTable(rows, st.team)}${charts(st.team.c)}</div>
+    ${advancedSection(rows, st.team)}` : '<p>Noch keine Aktionen erfasst.</p>';
   if (st.actions || scorePlot) html += `
     <details class="metrics" open><summary>Weitere Kennzahlen</summary>
       ${st.actions ? chartSwitch() : ''}
@@ -694,7 +770,8 @@ function renderStats(set) {
       <li>${efficiencyLegend}</li>
       <li><b>Annahme:</b> neu = neutral · prf% = perfekt / tot · pos% = (perfekt + positiv) / tot. <b>.</b> = Null · <b>–</b> = nicht erfasst oder nicht berechenbar. Prozente gerundet.</li>
       <li><b>Abwehr:</b> pos% = (tot − err) / tot.</li>
-      <li><b>Zuspiel:</b> prf% = blockfrei / tot · pos% = (blockfrei + fehlerfrei) / tot. Fehler = direkter Punktverlust allein durch das Zuspiel.</li>
+      <li><b>Zuspiel:</b> prf% = blockfrei / tot · pos% = (blockfrei + fehlerfrei) / tot. Fehler = direkter Punktverlust allein durch das Zuspiel. Zus→Ang = Anteil der Zuspiele, auf die direkt ein Angriff folgt · Zus→Pkt. = Anteil, bei dem dieser Angriff punktet.</li>
+      ${set ? '' : `<li>${participationLegend}</li>`}
       <li><b>Passverteilung:</b> Anteil der Angriffe nach Position und nach Spieler. Jeder Angriff zählt als Pass auf den Angreifer, auch ohne erfasstes Zuspiel. Die Position ist die aktuell beim Spieler eingetragene.</li>
     </ul>`;
   $main.innerHTML = html;
@@ -743,7 +820,7 @@ function renderPlayerTrend(sourceSet, pid) {
   }
   const sections = game.sets.map((set) => ({ set, groups: playerTrend(set, pid) }));
   const max = Math.max(1, ...sections.flatMap(({ groups }) => groups.map((g) => g.events.length)));
-  $main.innerHTML = `${back}<h1>${esc(playerLabel(player))} · Verlauf</h1><p>${esc(game.name)}</p>
+  $main.innerHTML = `${back}<h1>${markName(player.name)}${positionSuffix(player)} · Verlauf</h1><p>${esc(game.name)}</p>
     ${sections.some(({ groups }) => groups.some((g) => g.events.length)) ? chartSwitch() : ''}
     <section>
       <h2>Gesamtes Spiel</h2>
@@ -759,6 +836,149 @@ function renderPlayerTrend(sourceSet, pid) {
         ? playerOverview(set, player) + playerIntervals(groups, max)
         : '<p class="muted">Keine Aktionen in diesem Satz.</p>'}
     </details>`).join('')}`;
+}
+
+// ---------- Spielübergreifende Ansichten ----------
+const homeLink = '<nav><a href="#/">← Übersicht</a></nav>';
+const gameTitle = (g) => `<span>${esc(g.name)}</span>${g.date ? `<small>${fmtDate(g.date)}</small>` : ''}`;
+const hasActions = (g) => g.sets.some((s) => s.points.some((p) => p.actions.length));
+const participationCols = { Spiele: (r) => r.games, Sätze: (r) => r.sets };
+
+function renderAllPlayers(player) {
+  if (player) return renderPerson(player, '<nav><a href="#/players">← Alle Spieler</a></nav>');
+  const st = cumulativeStats(allGames);
+  const rows = playerRows(st, (p) => `<a href="#/players/${encodeURIComponent(p.id)}" title="${esc(playerLabel(p))}"><span>${esc(p.name)}</span>${positionSuffix(p)}</a>`);
+  $main.innerHTML = `${homeLink}<h1>Alle Spieler</h1>
+    ${st.actions ? `<p class="muted">Summen über ${st.team.games} ${st.team.games === 1 ? 'Spiel' : 'Spiele'} mit ${st.team.sets} ${st.team.sets === 1 ? 'Satz' : 'Sätzen'}. Namen antippen für die Werte je Spiel.</p>
+    ${reportTable('Alle Spiele', [...rows].sort(byBalance), st.team, { participation: participationCols })}
+    <div class="breakdown">${settingTable(rows, st.team)}${charts(st.team.c)}</div>
+    ${advancedSection(rows, st.team)}
+    <p class="legend">${participationLegend} Spieler werden über ihren Namen zusammengeführt. Unterschiedliche Schreibweisen gelten als verschiedene Spieler.</p>`
+    : '<p>Noch keine Aktionen erfasst.</p>'}`;
+}
+
+function renderMe() {
+  if (session.name) return renderPerson(encodeURIComponent(nameKey(session.name)), homeLink, session.name);
+  $main.innerHTML = `${homeLink}<h1>Meine Stats</h1>
+    <p>Trage zuerst deinen Namen ein, so wie er in den Spielen steht.</p><a class="btn primary" href="#/settings">Zu den Einstellungen</a>`;
+}
+
+// `id` ist der URL-kodierte Namensschlüssel, damit fehlerhafte Adressen nicht dekodiert werden müssen.
+function renderPerson(id, nav, name = 'Spieler') {
+  const find = (st) => st.players.find((p) => encodeURIComponent(p.id) === id);
+  const sum = find(cumulativeStats(allGames));
+  if (!sum?.sets) {
+    $main.innerHTML = `${nav}<h1>${markName(sum?.name ?? name)}</h1><p>Für diesen Namen sind noch keine Aktionen erfasst.</p>
+      <p class="muted">Der Name muss so geschrieben sein wie in den Spielen. Ändern in den <a href="#/settings">Einstellungen</a>.</p>`;
+    return;
+  }
+  const rows = allGames.map((g) => {
+    const row = find(cumulativeStats([g]));
+    const pid = row && g.players.find((p) => nameKey(p.name) === row.id).id;
+    return { ...row, label: `<a href="#/g/${g.id}/stats/p/${pid}" title="${esc(g.name)}">${gameTitle(g)}</a>` };
+  }).filter((r) => r.sets);
+  $main.innerHTML = `${nav}<h1>${markName(sum.name)}${positionSuffix(sum)} · Alle Spiele</h1>
+    <div class="breakdown player-summary">
+      <dl>
+        <dt>Spiele</dt><dd>${sum.games}</dd><dt>Sätze</dt><dd>${sum.sets}</dd>
+        <dt>Aktionen</dt><dd>${actionCount(sum.c)}</dd>
+        <dt>Punkte (pt)</dt><dd>${pointsOf(sum.c)}</dd><dt>Fehler (err)</dt><dd>${errorsOf(sum.c)}</dd>
+        <dt>P-F</dt><dd>${balanceOf(sum.c)}</dd>
+      </dl>
+      ${charts(sum.c, true)}
+    </div>
+    <p class="muted">Spiel antippen für den Verlauf mit allen Diagrammen.</p>
+    ${reportTable('Je Spiel', rows, sum, { first: 'Spiel', participation: { Sätze: (r) => r.sets } })}
+    <h2>Zuspiel</h2>${settingTable(rows, sum)}
+    ${advancedSection(rows, sum)}
+    <p class="legend">${participationLegend}</p>`;
+}
+
+const COMPARE_CHARTS = ['Positivität', 'Effizienz', 'Spielstand', 'P-F', ...Object.keys(trendRates),
+  'Passverteilung nach Position', 'Passverteilung nach Spieler'];
+
+function gameCharts(g) {
+  const st = computeStats(g.players, g.sets);
+  const result = { Spielstand: scoreChart(scoreProgress(g.sets)) };
+  if (!st.actions) return result;
+  [result.Positivität, result.Effizienz] = qualityCharts(st.team.c);
+  Object.assign(result, trendCharts(rallyTrend(g.sets)));
+  [result['Passverteilung nach Position'], result['Passverteilung nach Spieler']] = passCharts(st.players);
+  return result;
+}
+
+// Eine Spalte je Spiel, eine Zeile je Diagramm: So stehen gleiche Diagramme immer nebeneinander.
+function comparisonGrid(list) {
+  const columns = list.map(gameCharts);
+  return `<div class="compare" style="--games:${list.length}" tabindex="0" role="region" aria-label="Diagramme im Vergleich">
+    ${list.map((g) => `<a class="compare-head" href="#/g/${g.id}/stats">${gameTitle(g)}</a>`).join('')}
+    ${COMPARE_CHARTS.filter((key) => columns.some((c) => c[key])).map((key) =>
+      columns.map((c) => c[key] || `<p class="compare-empty">${key}: keine Daten</p>`).join('')).join('')}
+  </div>`;
+}
+
+function renderCompare(a, b) {
+  const all = a === 'all';
+  const playable = allGames.filter((g) => hasActions(g) || scoreProgress(g.sets).us.length > 1);
+  const head = `${homeLink}<h1>Spiele vergleichen</h1><div class="chips">
+    <a class="btn" href="#/compare" ${all ? '' : 'aria-current="page"'}>Zwei Spiele</a>
+    <a class="btn" href="#/compare/all" ${all ? 'aria-current="page"' : ''}>Alle Spiele</a></div>`;
+  if (playable.length < (all ? 1 : 2)) {
+    $main.innerHTML = `${head}<p>Dafür ${all ? 'ist noch kein Spiel' : 'sind mindestens zwei Spiele'} mit erfassten Daten nötig.</p>`;
+    return;
+  }
+  const chartInfo = `<h2>Diagramme</h2>${chartSwitch()}<p class="legend">${trendLegend()} Gestrichelte senkrechte Linien markieren die Satzgrenzen. Seitlich scrollen für weitere Spiele.</p>`;
+  if (!all) {
+    const first = playable.find((g) => g.id === a) ?? playable[0];
+    const second = playable.find((g) => g.id === b) ?? playable.find((g) => g !== first);
+    const select = (key, label, current) => `<label class="score-level">${label}<select data-compare="${key}">
+      ${playable.map((g) => `<option value="${g.id}" ${g === current ? 'selected' : ''}>${esc(g.name)}${g.date ? ` (${fmtDate(g.date)})` : ''}</option>`).join('')}
+    </select></label>`;
+    $main.innerHTML = `${head}<div class="grid2">${select('a', 'Spiel links', first)}${select('b', 'Spiel rechts', second)}</div>
+      ${chartInfo}${comparisonGrid([first, second])}`;
+    return;
+  }
+  const st = cumulativeStats(playable);
+  const rows = playable.map((g) => ({
+    ...cumulativeStats([g]).team, label: `<a href="#/g/${g.id}/stats" title="${esc(g.name)}">${gameTitle(g)}</a>`,
+  }));
+  $main.innerHTML = `${head}<p class="muted">Neuestes Spiel zuerst. Spiele ohne erfasste Daten fehlen.</p>
+    ${reportTable('Mannschaft', rows, st.team, { first: 'Spiel', participation: { Sätze: (r) => r.sets } })}
+    <h2>Zuspiel</h2>${settingTable(rows, st.team)}
+    ${advancedSection(rows, st.team)}
+    ${chartInfo}${comparisonGrid(playable)}`;
+}
+
+function renderSettings() {
+  const names = cumulativeStats(allGames).players.sort(byName);
+  const known = names.some((p) => isMe(p.name));
+  $main.innerHTML = `${homeLink}<h1>Einstellungen</h1>
+    <h2>Mein Name</h2>
+    <form id="myName" class="stack">
+      <input name="name" list="knownNames" value="${esc(session.name)}" maxlength="40" placeholder="Name wie in den Spielen" aria-label="Mein Name" autocomplete="off">
+      <datalist id="knownNames">${names.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
+      <button class="primary">Name speichern</button>
+    </form>
+    <p class="muted">${!session.name ? 'Dein Name wird überall hervorgehoben und für „Meine Stats“ verwendet. Er wird nur als Cookie in diesem Browser gespeichert.'
+      : `Gespeichert: ${markName(session.name)}${known ? '' : ' · Dieser Name kommt noch in keinem Spiel vor.'} Zum Entfernen das Feld leeren und speichern.`}</p>
+    <h2>Admin</h2>
+    ${session.admin ? '<p>Angemeldet. Du kannst Spiele bearbeiten.</p><button data-do="logout">Abmelden</button>' : `<form id="login" class="stack">
+      <input name="username" placeholder="Benutzername" aria-label="Benutzername" autocomplete="username" autocapitalize="none" required>
+      <input name="password" type="password" placeholder="Passwort" aria-label="Passwort" autocomplete="current-password" required>
+      <button class="primary">Anmelden</button>
+    </form>`}`;
+}
+
+const pages = { me: renderMe, players: renderAllPlayers, compare: renderCompare, settings: renderSettings };
+
+async function changeSession(url, body) {
+  const view = navigationId;
+  try {
+    Object.assign(session, await api('POST', url, body));
+  } catch (e) {
+    return alert(e.message);
+  }
+  if (view === navigationId) render();
 }
 
 // Ohne `won` fragt der Dialog nach dem Gewinner. Mit `won` folgt der Gewinner aus der letzten Aktion.
@@ -817,6 +1037,12 @@ const actions = {
     const set = { id: uid(), status: 'open', points: [{ id: uid(), actions: [] }] };
     if (await update((g) => g.sets.push(set))) location.hash = `#/g/${game.id}/s/${set.id}`;
   },
+  deleteSet({ id }) {
+    const no = game.sets.findIndex((s) => s.id === id) + 1;
+    if (!confirm(`Satz ${no} löschen? Er wird nirgends mehr angezeigt oder gezählt. Spätere Sätze rücken in der Nummerierung nach.`)) return;
+    save('DELETE', `/api/games/${game.id}/sets/${id}`, { rev: game.rev });
+  },
+  logout() { changeSession('/api/logout', {}); },
   removePlayer({ id }) {
     update((g) => { g.players = g.players.filter((p) => p.id !== id); });
   },
@@ -898,6 +1124,8 @@ document.addEventListener('submit', async (e) => {
   if (e.target.method === 'dialog') return;
   e.preventDefault();
   const form = new FormData(e.target);
+  if (e.target.id === 'myName') return changeSession('/api/name', { name: form.get('name') });
+  if (e.target.id === 'login') return changeSession('/api/login', Object.fromEntries(form));
   const name = form.get('name').trim();
   if (!name || busy) return;
   if (e.target.id === 'newGame') {
@@ -924,9 +1152,8 @@ async function copyPlayers(gid) {
     return render();
   }
   if (view !== navigationId) return;
-  const key = (name) => name.trim().toLocaleLowerCase('de');
-  const known = new Set(game.players.map((p) => key(p.name)));
-  const copies = source.players.filter((p) => !known.has(key(p.name)))
+  const known = new Set(game.players.map((p) => nameKey(p.name)));
+  const copies = source.players.filter((p) => !known.has(nameKey(p.name)))
     .map((p) => ({ id: uid(), name: p.name, position: p.position ?? '' }));
   if (!copies.length) {
     alert('Alle Spieler dieses Spiels sind bereits vorhanden.');
@@ -937,6 +1164,18 @@ async function copyPlayers(gid) {
 
 document.addEventListener('change', (e) => {
   if (e.target.id === 'stackedCharts') return changeChartMode(e.target.checked);
+  if (e.target.id === 'advancedStats') {
+    localStorage.setItem('advancedStats', String(e.target.checked));
+    document.getElementById('advancedTable').hidden = !e.target.checked;
+    return;
+  }
+  if (e.target.dataset.compare) {
+    const [a, b] = $main.querySelectorAll('[data-compare]');
+    // Dasselbe Spiel auf beiden Seiten gewählt: Seiten tauschen.
+    if (a.value === b.value) (e.target === a ? b : a).value = e.target.querySelector('[selected]').value;
+    location.hash = `#/compare/${a.value}/${b.value}`;
+    return;
+  }
   if (e.target.id === 'scoreLevel') return update((g) => { g.scoreLevel = e.target.value; });
   if (e.target.id === 'copyPlayers') return copyPlayers(e.target.value);
   const id = e.target.dataset.rename;

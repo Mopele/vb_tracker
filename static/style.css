@@ -69,6 +69,7 @@ body.busy button, body.busy select { pointer-events: none; opacity: .6; }
 .home-game .home-score { white-space: nowrap; padding: 5px 9px; border-radius: 8px; background: #eff6ff; color: #1e40af; }
 .home-score strong { font-size: 1.2rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 12px 0; }
 .score-level { display: grid; gap: 6px; margin-top: 18px; }
 .player-edit { display: grid; grid-template-columns: minmax(0, 1fr) 240px 118px; }
 .positions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -189,6 +190,15 @@ summary { cursor: pointer; padding: 12px 0; }
 @media (prefers-reduced-motion: reduce) {
   .chart-switch input, .chart-switch input::before { transition: none; }
 }
+.compare {
+  display: grid; grid-template-columns: repeat(var(--games), minmax(280px, 1fr)); gap: 12px;
+  overflow-x: auto; padding-bottom: 10px; -webkit-overflow-scrolling: touch;
+}
+.compare > * { min-width: 0; }
+.compare-head { font-weight: 700; padding: 8px 0; align-self: end; }
+.compare-empty { margin: 0; padding: 12px; border: 1px dashed #cbd5e1; border-radius: 8px; color: #6b7280; font-size: .85rem; }
+.compare .curve:only-child { max-width: none; }
+.compare-head small, th small { display: block; font-size: .75rem; font-weight: 400; color: #475569; }
 .curves { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 12px 0; }
 .team-trends h3 { font-size: 1rem; margin: 16px 0 0; }
 .team-trends .curves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -220,6 +230,13 @@ summary { cursor: pointer; padding: 12px 0; }
 @media screen and (max-width: 370px) {
   .breakdown { grid-template-columns: 1fr; }
 }
+
+/* Eigener Name */
+mark.me, .curve-key .me { background: #fde68a; color: inherit; font-weight: 700; border-radius: 4px; padding: 0 3px; }
+tr.me > *, tbody tr.me:hover > * { background: #fef3c7; font-weight: 700; }
+tr.me th:first-child { box-shadow: inset 4px 0 #f59e0b; }
+tr.me th a { font-weight: 700; }
+.players .me, input.me { border-color: #f59e0b; box-shadow: 0 0 0 2px #f59e0b; }
 
 /* Spielerverlauf */
 .player-set { margin: 8px 0; }

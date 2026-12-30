@@ -22,9 +22,13 @@ class TrackerTest(unittest.TestCase):
         tracker.DATA_DIR = self.tmp.name
         tracker.DATA_FILE = os.path.join(self.tmp.name, "games.json")
         self.client = tracker.app.test_client()
+        self.login()
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def login(self, username="admin", password="admin"):
+        return self.client.post("/api/login", json={"username": username, "password": password})
 
     def put(self, game):
         return self.client.put(f"/api/games/{game['id']}", json=game)
@@ -202,6 +206,72 @@ class TrackerTest(unittest.TestCase):
         g = self.create()
         g["players"] = g["players"][:1]
         self.assertEqual(self.put(g).status_code, 200)
+
+    def test_writes_require_login_but_reads_do_not(self):
+        g = self.create()
+        before = read_file()
+        self.client.post("/api/logout")
+        self.assertEqual(self.put(g).status_code, 401)
+        self.assertEqual(self.client.delete("/api/games/g1/sets/s1", json={"rev": 1}).status_code, 401)
+        self.assertEqual(read_file(), before)
+        self.assertEqual(self.client.get("/api/games/g1").status_code, 200)
+        self.assertFalse(self.client.get("/api/session").json["admin"])
+
+        for bad in (("admin", "falsch"), ("root", "admin"), ("", ""), (None, None), ("ädmin", ["admin"])):
+            self.assertEqual(self.login(*bad).status_code, 401, bad)
+        self.assertEqual(self.client.post("/api/login", data="kein json").status_code, 401)
+        self.client.set_cookie("session", "gefälscht")
+        self.assertEqual(self.put(g).status_code, 401)
+
+        res = self.login()
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("HttpOnly", res.headers["Set-Cookie"])
+        self.assertIn("Expires", res.headers["Set-Cookie"])
+        self.assertTrue(self.client.get("/api/session").json["admin"])
+        self.assertEqual(self.put(g).status_code, 200)
+
+    def test_player_name_cookie_works_without_login(self):
+        self.client.post("/api/logout")
+        self.assertEqual(self.client.post("/api/name", json={"name": " Jörg; \"Pf.\" "}).status_code, 200)
+        self.assertEqual(self.client.get("/api/session").json, {"admin": False, "name": 'Jörg; "Pf."'})
+        self.assertEqual(self.client.post("/api/name", json={"name": "x" * 41}).status_code, 400)
+        self.assertEqual(self.client.post("/api/name", json={"name": ""}).status_code, 200)
+        self.assertEqual(self.client.get("/api/session").json["name"], "")
+
+    def test_deleted_set_is_hidden_but_kept_in_file(self):
+        g = self.create()
+        g["sets"] = [{"id": f"s{i}", "status": "closed", "points": [
+            {"id": f"pt{i}", "won": True, "actions": [action(i, player="p2" if i == 2 else "p1")]}]}
+            for i in range(1, 6)]
+        g = self.put(g).json
+        url = "/api/games/g1/sets/s2"
+        self.assertEqual(self.client.delete(url, json={"rev": g["rev"] - 1}).status_code, 409)
+        res = self.client.delete(url, json={"rev": g["rev"]})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual([s["id"] for s in res.json["sets"]], ["s1", "s3", "s4", "s5"])
+        self.assertEqual(self.client.delete(url, json={"rev": res.json["rev"]}).status_code, 404)
+        self.assertEqual(self.client.get("/api/games/g1").json, res.json)
+        self.assertEqual(self.client.get("/api/games?full=1").json, [res.json])
+        summary = self.client.get("/api/games").json[0]
+        self.assertEqual((summary["sets"], summary["actionCounts"][0]["count"]), (4, 4))
+
+        # Weiteres Speichern erhält den gelöschten Satz an seiner Stelle und gibt den Platz frei.
+        g = res.json
+        g["sets"].append({"id": "s6", "status": "open", "points": [{"id": "pt6", "actions": []}]})
+        g = self.put(g).json
+        self.assertEqual([s["id"] for s in g["sets"]], ["s1", "s3", "s4", "s5", "s6"])
+        stored = json.loads(read_file().decode("utf-8"))["games"][0]["sets"]
+        self.assertEqual([s["id"] for s in stored], ["s1", "s2", "s3", "s4", "s5", "s6"])
+        self.assertEqual([s["id"] for s in stored if s.get("deleted")], ["s2"])
+        self.assertEqual(stored[1]["points"][0]["actions"][0]["id"], "a2")
+
+        reused = json.loads(json.dumps(g))
+        reused["sets"][-1]["id"] = "s2"
+        self.assertEqual(self.put(reused).status_code, 400)
+        g["players"] = g["players"][:1]
+        res = self.put(g)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("gelöschten Satz", res.json["error"])
 
     def test_corrupt_file_is_never_overwritten(self):
         with open(tracker.DATA_FILE, "w", encoding="utf-8") as f:

@@ -193,20 +193,84 @@ function playerTrend(set, playerId) {
   return groups;
 }
 
+const emptyFollowUps = () => ({
+  Annahme: { set: 0, attack: 0 }, Abwehr: { set: 0, attack: 0 }, Zuspiel: { attack: 0, point: 0 },
+});
+
+// Folgeaktionen der eigenen Mannschaft im selben Ballbesitz, egal durch welchen Spieler.
+// Zwischen Annahme/Abwehr und Angriff darf nur Zuspiel liegen; alles andere ist ein neuer Ballbesitz.
+function countFollowUps(followUps, actions, i) {
+  const counts = followUps[actions[i].type];
+  if (!counts) return;
+  const next = actions[i + 1];
+  if (actions[i].type === 'Zuspiel') {
+    if (next?.type !== 'Angriff') return;
+    counts.attack++;
+    if (POINT_RESULTS.Angriff.includes(next.result)) counts.point++;
+    return;
+  }
+  if (next?.type === 'Zuspiel') counts.set++;
+  if (actions.slice(i + 1).find((a) => a.type !== 'Zuspiel')?.type === 'Angriff') counts.attack++;
+}
+
+// Quote der Folgeaktion `key` an allen Kontakten der Art `type`.
+const followUpRate = (type, key) => (row) => pct(row.followUps[type][key], total(row.c[type]));
+
 function computeStats(players, sets) {
-  const rows = new Map(players.map((p) => [p.id, { ...p, c: emptyCounts() }]));
-  const team = { name: 'Mannschaft', c: emptyCounts() };
+  const emptyRow = () => ({ c: emptyCounts(), followUps: emptyFollowUps(), sets: 0 });
+  const rows = new Map(players.map((p) => [p.id, { ...p, ...emptyRow() }]));
+  const team = { name: 'Mannschaft', ...emptyRow() };
   let rallies = 0;
   let actions = 0;
   for (const set of sets) {
+    // Aufstellungen werden nicht erfasst: Teilgenommen hat, wer im Satz mindestens eine Aktion hat.
+    const active = new Set();
     for (const point of playedPoints(set)) {
       rallies++;
-      for (const a of point.actions) {
+      point.actions.forEach((a, i) => {
         actions++;
-        countAction(rows.get(a.player).c, a);
-        countAction(team.c, a);
-      }
+        active.add(a.player);
+        for (const row of [rows.get(a.player), team]) {
+          countAction(row.c, a);
+          countFollowUps(row.followUps, point.actions, i);
+        }
+      });
     }
+    for (const id of active) rows.get(id).sets++;
+    if (active.size) team.sets++;
   }
   return { rallies, actions, players: [...rows.values()], team };
+}
+
+// Spieler haben in jedem Spiel eine andere ID. Über Spiele hinweg verbindet sie nur der Name.
+const nameKey = (name) => name.trim().toLocaleLowerCase('de');
+
+// Statistik über mehrere Spiele. Name und Position stammen aus dem ersten Spiel der Liste (neuestes zuerst).
+function cumulativeStats(games) {
+  const players = new Map();
+  const sets = [];
+  let played = 0;
+  for (const g of games) {
+    const keys = new Map(g.players.map((p) => [p.id, nameKey(p.name)]));
+    for (const p of g.players) {
+      const key = keys.get(p.id);
+      if (!players.has(key)) players.set(key, { id: key, name: p.name, position: '', games: 0 });
+      players.get(key).position ||= p.position ?? '';
+    }
+    const active = new Set();
+    for (const set of g.sets) {
+      sets.push({ ...set, points: set.points.map((point) => ({
+        ...point,
+        actions: point.actions.map((a) => {
+          active.add(keys.get(a.player));
+          return { ...a, player: keys.get(a.player) };
+        }),
+      })) });
+    }
+    for (const key of active) players.get(key).games++;
+    if (active.size) played++;
+  }
+  const st = computeStats([...players.values()], sets);
+  st.team.games = played;
+  return st;
 }

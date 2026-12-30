@@ -4,8 +4,9 @@ Kleine Web-App zum Erfassen und Auswerten von Volleyballspielen auf dem iPhone. 
 
 ## Architektur
 
-- **Backend** ([app.py](app.py)): Es gibt drei JSON-Endpunkte: `GET /api/games`, `GET /api/games/<id>` und `PUT /api/games/<id>`. Der Client sendet immer das ganze Spiel. Der Server prüft alles und speichert dann atomar: erst in eine temporäre Datei, dann `fsync` und `os.replace`. Eine Datei-Sperre verhindert gleichzeitige Schreibzugriffe.
+- **Backend** ([app.py](app.py)): Spiele laufen über `GET /api/games` (mit `?full=1` samt allen Sätzen), `GET /api/games/<id>`, `PUT /api/games/<id>` und `DELETE /api/games/<id>/sets/<satz>`. Für Anmeldung und Namen gibt es `GET /api/session`, `POST /api/login`, `POST /api/logout` und `POST /api/name`. Beim Speichern sendet der Client immer das ganze Spiel. Der Server prüft alles und speichert dann atomar: erst in eine temporäre Datei, dann `fsync` und `os.replace`. Eine Datei-Sperre verhindert gleichzeitige Schreibzugriffe.
 - **Konfliktschutz**: Jedes Spiel hat einen Zähler `rev`. Ein Speichern mit veralteter `rev` wird mit 409 abgelehnt. Das verhindert doppelte Speicherungen durch schnelles Mehrfachtippen und gegenseitiges Überschreiben bei zwei Geräten.
+- **Admin-Login**: Lesen darf jeder. Jeder schreibende Zugriff auf Spiele verlangt auf dem Server ein signiertes Login-Cookie (`HttpOnly`, 30 Tage gültig). Der Schlüssel dafür entsteht beim ersten Start als `secret_key` im Datenverzeichnis.
 - **Frontend** ([static/](static)): Das Routing läuft über den URL-Hash (`#/g/<spiel>/s/<satz>`). Nach einem Reload oder einem Start vom Home-Bildschirm öffnet sich die zuletzt genutzte Ansicht wieder. [stats.js](static/stats.js) berechnet den Spielstand aus den Punktgewinnern und die Bewertungen aus den Aktionen, der Position und dem Vergleichsniveau. Für die Startseite liefert `GET /api/games` das Vergleichsniveau und nach Typ und Ergebnis zusammengefasste Aktionen (`actionCounts`). Es werden keine Kennzahlen gespeichert.
 
 ```
@@ -38,21 +39,24 @@ Die Datei wird beim Speichern als UTF-8 mit zwei Leerzeichen Einrückung pro Ebe
       {"id": "…", "player": "<Spieler-ID>", "type": "Angriff", "result": "Mit Punktgewinn", "ts": 1765540000000}]}]}]}]}
 ```
 
+Ein gelöschter Satz bekommt zusätzlich `"deleted": true`. Er bleibt mit allen Aktionen in der Datei, der Server liefert ihn aber nicht mehr aus. Zum Wiederherstellen den Dienst stoppen und das Feld in der JSON-Datei entfernen. Danach darf das Spiel höchstens 5 sichtbare Sätze haben.
+
 Die Reihenfolge der Sätze, Punkte und Aktionen ist die Reihenfolge in den Listen. Daraus ergeben sich auch die Satz- und Punktnummern (Index + 1). So können Nummern und Daten nicht auseinanderlaufen.
 
 ### Was der Server prüft
 
-- maximal 5 Sätze
+- Admin-Anmeldung für jede Änderung an Spielen (sonst 401)
+- maximal 5 Sätze, gelöschte zählen nicht mit
 - jeder Satz hat mindestens Punkt 1
 - optionales `won` pro Ballwechsel: `true` = eigener Punkt, `false` = Punkt für den Gegner. Bei laufenden Ballwechseln und in älteren Spielen kann das Feld fehlen.
 - optionale Spielerposition `MB`, `AA`, `Z`, `L` oder `DA`; eine leere Auswahl entfernt die Position
 - Vergleichsniveau `scoreLevel`: `amateur` (Standard, auch bei alten Spielen), `club`, `elite` oder `off` (kein Score)
 - nur bekannte Aktionstypen und Ergebnisse
-- Aktionen dürfen nur auf vorhandene Spieler verweisen. Deshalb kann ein Spieler mit Aktionen nicht entfernt werden.
+- Aktionen dürfen nur auf vorhandene Spieler verweisen. Deshalb kann ein Spieler mit Aktionen nicht entfernt werden, auch wenn sie in einem gelöschten Satz liegen.
 - IDs müssen eindeutig sein
 - Längen- und Datumsformat
 - beendete Sätze sind schreibgeschützt, bis sie wieder geöffnet werden
-- Sätze können nicht gelöscht werden
+- Sätze verschwinden nur über den Lösch-Endpunkt, nicht durch Weglassen beim Speichern
 - Anfragen über 2 MB werden abgelehnt
 
 Ist ein Request fehlerhaft, bleibt die Datei unverändert. Ist die Datei selbst beschädigt, antwortet der Server mit 500 und überschreibt sie nicht.
@@ -113,6 +117,17 @@ Flask selbst ist nie direkt öffentlich erreichbar.
 
 **5. iPhone:** Öffne `https://MEINE_DOMAIN` in Safari und wähle Teilen → „Zum Home-Bildschirm“.
 
+### Admin-Zugang ändern
+
+Voreingestellt sind Benutzername `admin` und Passwort `admin`. **Ist die App aus dem Internet erreichbar, solltest du das Passwort ändern**, sonst kann praktisch jeder die Daten bearbeiten. Trage dazu in der systemd-Unit unter `[Service]` eigene Werte ein:
+
+```ini
+Environment=VB_ADMIN_USER=admin
+Environment=VB_ADMIN_PASSWORD=EIGENES_PASSWORT
+```
+
+Danach `sudo systemctl daemon-reload && sudo systemctl restart vb-tracker`. Nach einer Änderung müssen sich alle Geräte neu anmelden.
+
 ### Datenablage, Backup, Updates
 
 - **Datenablage**: Die Daten liegen dauerhaft in `/var/lib/vb_tracker/games.json`. systemd legt das Verzeichnis über `StateDirectory` an. Es liegt bewusst außerhalb des Codeordners.
@@ -135,8 +150,12 @@ Die obere Navigationsleiste bleibt beim Scrollen sichtbar. Links führt **Home**
 
 Zum Ändern des Spielnamens das Spiel öffnen, neben dem Titel auf **Umbenennen** tippen, den neuen Namen eingeben (1–80 Zeichen) und **Speichern** wählen. Das geht auch nach Satzende.
 
+**Einstellungen** (über die Startseite):
+- **Admin**: Ohne Anmeldung zeigt die App alles nur an. Anlegen, Erfassen, Ändern und Löschen erscheinen erst nach dem Login.
+- **Mein Name**: Der Name wird in Tabellen, Verlauf, Erfassung und Passverteilung hervorgehoben. Groß- und Kleinschreibung ist egal, sonst muss er wie in den Spielen geschrieben sein. Er liegt als Cookie im Browser (ein Jahr) und braucht keine Anmeldung.
+
 1. **Startseite**: Spiel mit Name und optionalem Datum anlegen oder ein vorhandenes öffnen. Bei aktivem Vergleichsniveau steht ab der ersten Aktion neben dem Spiel derselbe Mannschafts-Score (1–100) wie in der Spielauswertung.
-2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Unter **Spieler aus anderem Spiel übernehmen** ein früheres Spiel wählen: Dessen Spieler werden samt Positionen kopiert. Namen, die schon vorhanden sind, werden übersprungen. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen und auswerten.
+2. **Spiel**: Spieler hinzufügen, umbenennen (Feld ändern) oder entfernen (nur ohne Aktionen). Die Position beim Anlegen auswählen oder jederzeit neben dem Namen ändern, auch nach Satzende. Die Tasten stehen für MB (Mittelblocker), AA (Außenangreifer), Z (Zuspieler), DA (Diagonalangreifer) und L (Libero). Die gewählte Position ist grün. Erneutes Antippen entfernt die Auswahl. Das Kürzel erscheint hinter dem Namen in den Auswertungstabellen und im Spielerverlauf. Unter **Spieler aus anderem Spiel übernehmen** ein früheres Spiel wählen: Dessen Spieler werden samt Positionen kopiert. Namen, die schon vorhanden sind, werden übersprungen. Das Vergleichsniveau lässt sich pro Spiel ändern. „Kein Score“ blendet die Bewertung für Mannschaft und Spieler auch im PDF aus. Sätze starten (max. 5), öffnen, auswerten und über 🗑 nach einer Rückfrage löschen. Die übrigen Sätze rücken in der Nummerierung nach.
 3. **Erfassung**:
    - Tippe auf einen Spieler. Dann öffnen sich alle sechs Kategorien mit ihren Ergebnissen. Ein Tipp auf ein Ergebnis fügt die Aktion sofort zum aktuellen Punkt hinzu.
    - Die Spieler stehen alphabetisch. Libero (L) ist hellblau, Zuspieler (Z) hellgrün und Außenangreifer (AA) hellgrau hinterlegt.
@@ -159,6 +178,7 @@ Jede Aktion wird sofort gespeichert. Ein Reload verliert nichts.
    - **Gestapelte Flächen** für Mannschaft und Spieler zeigen die bisherigen Anteile je Aktionskategorie. Jeder Stapel ergibt 100 %. Grün = positiv, Grau = neutral, Rot = Fehler. Bei Annahme und Zuspiel ist Dunkelgrün (perfekt bzw. blockfrei) Teil von `pos%`, wird aber nur einmal gestapelt. Die Annahme-Legende zeigt deshalb **Positiv** inklusive Perfekt (= `pos%`) und darunter **davon Perfekt** (= `prf%`). Die Abwehr hat nur Kontakt und Fehler.
    - Die Anteile beginnen mit dem ersten Kontakt der jeweiligen Art und bleiben ohne weitere Kontakte unverändert. Gestrichelte senkrechte Linien markieren die Satzgrenzen. Die Legende zeigt die Anteile am Ende des gewählten Zeitraums. Sie werden über die Grenzen der Farbflächen gerundet, damit ihre Summe 100 % bleibt.
       - **Passverteilung**: Unter „Weitere Kennzahlen“ zeigen zwei Kreisdiagramme, wie sich die Angriffe auf Positionen und auf Spieler verteilen, jeweils für das gesamte Spiel oder den gewählten Satz. Jeder Angriff zählt als Pass auf den Angreifer, auch ohne erfasstes Zuspiel. Maßgeblich ist die aktuell eingetragene Position, Spieler ohne Position erscheinen als „ohne Position“. Ab zehn Angreifern werden die kleinsten unter „Übrige“ zusammengefasst.
+   - **Erweiterte Kennzahlen**: Der Schalter blendet eine Tabelle mit Ann→Ang, Abw→Ang, Abw→Zus und Ann→Zus ein. Der Browser merkt sich die Auswahl. Die Definitionen stehen unter [Folgeaktionen](#folgeaktionen).
 5. **Spielerverlauf**: Ein Tipp auf einen Namen zeigt zuerst das gesamte Spiel. Die Kurven laufen über alle Ballwechsel ohne Neustart an Satzgrenzen. Darunter lassen sich mehrere Sätze unabhängig auf- und zuklappen. Im einzelnen Satz beginnen alle Werte wieder bei null, Quoten erst mit dem ersten Kontakt.
    - Die Ansicht zeigt die persönliche Punktebilanz (`P-F`) sowie Positivität und Effizienz wie in der Mannschaftsauswertung. Diagramme ohne passende Kontakte im jeweiligen Zeitraum entfallen.
    - Die Kurven zeigen Annahme und Zuspiel (je `pos%` und `prf%`, bei Annahme mit markierten Kontakten), Aufschlagfehlerquote, Angriff und Block (je `pt%` und `Eff%`) sowie Abwehr (`pos%`). Bei Angriff und Block ist `pt%` die Zahl der direkten Punkte geteilt durch alle Kontakte der jeweiligen Art. Bei Mittelblockern entfällt nur die persönliche Abwehrkurve. Ihre Abwehraktionen zählen weiterhin in Statistik und Score.
@@ -166,6 +186,10 @@ Jede Aktion wird sofort gespeichert. Ein Reload verliert nichts.
 6. **PDF-Export**: In jeder Auswertung (Satz oder ganzes Spiel) gibt es „Als PDF exportieren“. Der Button öffnet den Druckdialog des Browsers mit einer eigenen Drucklayout-Ansicht (A4, ohne Navigation und Buttons). Der Dateiname wird aus Spiel und Satz vorgeschlagen. Eine Bibliothek ist dafür nicht nötig.
    - **iPhone**: Drucken → oben auf „Teilen“ → „In Dateien sichern“.
    - **Mac/PC**: Ziel „Als PDF speichern“ wählen.
+
+7. **Meine Stats**: Summen und Werte je Spiel für den eingetragenen Namen. Ein Tipp auf ein Spiel öffnet den Spielerverlauf.
+8. **Alle Spieler**: Kumulierte Werte über alle Spiele mit Anzahl der Spiele und Sätze. Ein Tipp auf einen Namen zeigt dessen Werte je Spiel. Spieler werden über den Namen zusammengeführt: Unterschiedliche Schreibweisen gelten als verschiedene Spieler, gleiche Namen als derselbe.
+9. **Spiele vergleichen**: **Zwei Spiele** stellt Positivität, Effizienz und alle Diagramme aus „Weitere Kennzahlen“ nebeneinander. **Alle Spiele** zeigt sie für jedes Spiel, das neueste ganz links, dazu die Mannschaftswerte aller Spiele als Tabelle. Spiele ohne erfasste Daten fehlen. Auf dem Handy seitlich scrollen.
 
 ## Spieler- und Spiel-Score (1–100)
 
@@ -234,6 +258,21 @@ Die Werte zählen Aktionen und sind kein Spielstand: Mehrere Aktionen in einem B
 
 Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und stimmt deshalb immer mit deren Summe überein. Prozente werden gerundet. Ist der Nenner 0, erscheint „–“.
 
+**Sätze**: Aufstellungen werden nicht erfasst. Als teilgenommen zählt ein Satz, in dem der Spieler mindestens eine Aktion hat.
+
+### Folgeaktionen
+
+Die Quoten zeigen, wie oft auf den Kontakt eines Spielers im selben Ballbesitz eine Aktion der **Mannschaft** folgt, egal durch welchen Spieler. Nenner sind alle erfassten Kontakte der ersten Art, auch Fehler.
+
+| Kennzahl | Zählt, wenn |
+|---|---|
+| Ann→Zus, Abw→Zus | die nächste Aktion ein Zuspiel ist |
+| Ann→Ang, Abw→Ang | ein Angriff folgt, direkt oder nach Zuspiel |
+| Zus→Ang | die nächste Aktion ein Angriff ist |
+| Zus→Pkt. | dieser Angriff „Mit Punktgewinn“ ist |
+
+Jede andere Aktion dazwischen (z. B. eine weitere Abwehr) gilt als neuer Ballbesitz. Die Werte setzen voraus, dass alle Aktionen in der richtigen Reihenfolge erfasst sind. Wurden nur Zuspielfehler eingetragen, stehen dort 0 %.
+
 **Nicht berechnet**: automatisches Spielende, Dauer, Notizen und „Allgemein“-Punkte bzw. -Fehler. Ebenso nicht berechnet:
 - Positivität von Aufschlag, Angriff und Block in den Tabellen (braucht die Trennung von `+` und `-`; das Netzdiagramm nutzt eine vereinfachte Quote)
 - Effizienz des Zuspiels
@@ -244,12 +283,15 @@ Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und sti
 - Undo/Redo: „Rückgängig“ entfernt die letzte Aktion des aktuellen Punkts aus den gespeicherten Daten. Der Redo-Verlauf gilt nur für die laufende Browser-Sitzung und den aktuellen Punkt. Nach einem Reload oder „Nächster Punkt“ ist er leer. Rückgängig wirkt nicht über die Punktgrenze hinweg.
 - Der leere Eingabeplatz nach „Nächster Punkt“ zählt noch nicht als Ballwechsel. Sobald Aktionen erfasst sind, zählen sie für die Aktionsstatistik. Der Spielstand ändert sich erst mit Ja oder Nein.
 - „Nächster Punkt“ ignoriert einen erneuten Tipp innerhalb von 1 Sekunde (Doppeltipp-Schutz). Zusätzlich lehnt der Server veraltete Revisionen ab.
-- Mehrere Sätze dürfen gleichzeitig offen sein. Satz- und Spiellöschen gibt es bewusst nicht. Bei Bedarf bearbeitest du dafür die JSON-Datei, während der Dienst gestoppt ist.
+- Mehrere Sätze dürfen gleichzeitig offen sein. Ganze Spiele lassen sich bewusst nicht löschen. Bei Bedarf bearbeitest du dafür die JSON-Datei, während der Dienst gestoppt ist.
 - Die Aktionsdefinitionen stehen in [app.py](app.py) (Validierung) und [static/stats.js](static/stats.js) (Oberfläche). Wer sie ändert, muss beide Stellen anpassen.
 
 ## Geprüft
 
 - **Automatisch** ([test_app.py](test_app.py)):
+  - Schreibzugriffe nur mit Login, falsche Zugangsdaten und gefälschtes Cookie
+  - Name als Cookie, auch mit Umlauten und Sonderzeichen
+  - gelöschter Satz ist ausgeblendet, bleibt aber in der Datei
   - leere Daten
   - gruppierte Aktionszahlen für den Home-Score und Abschalten der Bewertung
   - Punktgewinner speichern, ungültige Werte ablehnen, Schreibschutz beendeter Sätze
@@ -263,6 +305,9 @@ Die Mannschaftszeile summiert dieselben Ereignisse wie die Spielerzeilen und sti
   - beschädigte Datei wird nicht überschrieben
   - Spieler entfernen
 - **Im Browser** (iPhone-Viewport 390×844):
+  - An- und Abmelden, abgelaufene Anmeldung während der Erfassung, reine Ansicht ohne Login
+  - eigener Name hervorgehoben, Meine Stats, Alle Spieler, beide Vergleiche
+  - Folgeaktionen an einem nachgerechneten Beispiel
   - Spiel und Spieler anlegen
   - Positionen und Vergleichsniveau auswählen und nach einem Reload ändern, Spieler- und Spiel-Score prüfen
   - Home-Score mit der Spielauswertung vergleichen und bei „Kein Score“ ausblenden

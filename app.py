@@ -1,12 +1,16 @@
 """Volleyball-Tracker: kleines Flask-Backend, speichert alle Spiele in einer JSON-Datei."""
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import threading
 from collections import Counter
 from contextlib import contextmanager
+from datetime import timedelta
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, session
 
 try:
     import fcntl  # Linux/Raspberry Pi: Dateisperre auch über Prozessgrenzen
@@ -35,9 +39,35 @@ DATA_DIR = os.environ.get("VB_DATA_DIR", os.path.join(os.path.dirname(os.path.ab
 DATA_FILE = os.path.join(DATA_DIR, "games.json")
 _lock = threading.Lock()
 
+ADMIN_USER = os.environ.get("VB_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("VB_ADMIN_PASSWORD", "admin")
+NAME_COOKIE = "player_name"
+YEAR = 365 * 24 * 3600
+
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0  # Browser prüft nach Updates immer auf neue Dateien
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
+
+
+def signing_key():
+    """Schlüssel für das Login-Cookie: bleibt über Neustarts gleich, ändert sich mit den Zugangsdaten."""
+    path = os.path.join(DATA_DIR, "secret_key")
+    os.makedirs(DATA_DIR, exist_ok=True)
+    try:
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(secrets.token_hex(32))
+    except FileExistsError:
+        pass
+    with open(path) as f:
+        secret = f.read().strip()
+    if not secret:
+        raise RuntimeError(f"{path} ist leer. Datei löschen und neu starten.")
+    return hmac.new(secret.encode(), f"{ADMIN_USER}\0{ADMIN_PASSWORD}".encode(), hashlib.sha256).digest()
+
+
+app.secret_key = signing_key()
 
 
 class Invalid(Exception):
@@ -101,10 +131,20 @@ def new_id(v, seen):
     return v
 
 
+def visible_sets(game):
+    return [s for s in game["sets"] if not s.get("deleted")]
+
+
+def public_game(game):
+    """Spiel ohne gelöschte Sätze, wie es die Oberfläche sieht."""
+    return {**game, "sets": visible_sets(game)}
+
+
 def clean_game(g, old):
     """Prüft ein vollständiges Spiel und gibt eine bereinigte Kopie zurück."""
     obj(g, "Spiel")
-    seen = set()
+    deleted = [(i, s) for i, s in enumerate(old["sets"]) if s.get("deleted")] if old else []
+    seen = {x["id"] for _, s in deleted for x in [s, *s["points"], *(a for p in s["points"] for a in p["actions"])]}
     date = g.get("date", "")
     if not isinstance(date, str) or (date and not DATE_RE.match(date)):
         raise Invalid("Datum: Format JJJJ-MM-TT")
@@ -121,7 +161,9 @@ def clean_game(g, old):
             player["position"] = position
         players.append(player)
     player_ids = {p["id"] for p in players}
-    old_sets = {s["id"]: s for s in old["sets"]} if old else {}
+    if any(a["player"] not in player_ids for _, s in deleted for p in s["points"] for a in p["actions"]):
+        raise Invalid("Spieler hat Aktionen in einem gelöschten Satz und kann nicht entfernt werden")
+    old_sets = {s["id"]: s for s in visible_sets(old)} if old else {}
 
     sets = []
     for s in items(g.get("sets"), MAX_SETS, "Sätze"):
@@ -156,6 +198,9 @@ def clean_game(g, old):
 
     if set(old_sets) - {s["id"] for s in sets}:
         raise Invalid("Sätze dürfen nicht entfernt werden")
+    # Gelöschte Sätze kennt der Client nicht. Sie bleiben an ihrer bisherigen Stelle gespeichert.
+    for i, s in deleted:
+        sets.insert(i, s)
     return {"name": text(g.get("name"), 80, "Spielname"), "date": date, "scoreLevel": level,
             "players": players, "sets": sets}
 
@@ -172,29 +217,84 @@ def manifest():
 
 def game_summary(game):
     level = game.get("scoreLevel", "amateur")
+    sets = visible_sets(game)
     counts = Counter()
     if level != "off":
-        counts.update((a["type"], a["result"]) for s in game["sets"]
+        counts.update((a["type"], a["result"]) for s in sets
                       for p in s["points"] for a in p["actions"])
     return {
-        "id": game["id"], "name": game["name"], "date": game["date"], "sets": len(game["sets"]),
+        "id": game["id"], "name": game["name"], "date": game["date"], "sets": len(sets),
         "scoreLevel": level,
         "actionCounts": [{"type": t, "result": r, "count": n} for (t, r), n in counts.items()],
     }
+
+
+@app.before_request
+def require_admin():
+    """Jeder schreibende Zugriff braucht das Login, außer den ausdrücklich freigegebenen."""
+    if request.method in ("GET", "HEAD", "OPTIONS") or request.endpoint in ("login", "logout", "set_name"):
+        return None
+    if not session.get("admin"):
+        return jsonify(error="Bitte zuerst in den Einstellungen als Admin anmelden."), 401
+    return None
+
+
+def json_body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+@app.get("/api/session")
+def get_session():
+    return jsonify(admin=bool(session.get("admin")), name=request.cookies.get(NAME_COOKIE, ""))
+
+
+@app.post("/api/login")
+def login():
+    body = json_body()
+    checks = [hmac.compare_digest(str(body.get(key, "")).encode(), expected.encode())
+              for key, expected in (("username", ADMIN_USER), ("password", ADMIN_PASSWORD))]
+    if not all(checks):
+        return jsonify(error="Benutzername oder Passwort ist falsch."), 401
+    session.permanent = True
+    session["admin"] = True
+    return jsonify(admin=True)
+
+
+@app.post("/api/logout")
+def logout():
+    session.clear()
+    return jsonify(admin=False)
+
+
+# Der Server setzt das Cookie, weil Safari per JavaScript gesetzte Cookies nach 7 Tagen löscht.
+@app.post("/api/name")
+def set_name():
+    name = json_body().get("name")
+    if not isinstance(name, str) or len(name.strip()) > 40:
+        return jsonify(error="Name: maximal 40 Zeichen"), 400
+    name = name.strip()
+    res = jsonify(name=name)
+    if name:
+        res.set_cookie(NAME_COOKIE, name, max_age=YEAR, samesite="Lax", httponly=True)
+    else:
+        res.delete_cookie(NAME_COOKIE, samesite="Lax", httponly=True)
+    return res
 
 
 @app.get("/api/games")
 def list_games():
     with locked():
         games = load()["games"]
-    return jsonify([game_summary(g) for g in reversed(games)])
+    view = public_game if request.args.get("full") else game_summary
+    return jsonify([view(g) for g in reversed(games)])
 
 
 @app.get("/api/games/<gid>")
 def get_game(gid):
     with locked():
         game = next((g for g in load()["games"] if g["id"] == gid), None)
-    return jsonify(game) if game else (jsonify(error="Spiel nicht gefunden"), 404)
+    return jsonify(public_game(game)) if game else (jsonify(error="Spiel nicht gefunden"), 404)
 
 
 @app.put("/api/games/<gid>")
@@ -218,7 +318,24 @@ def put_game(gid):
         else:
             data["games"].append(game)
         save(data)
-    return jsonify(game)
+    return jsonify(public_game(game))
+
+
+@app.delete("/api/games/<gid>/sets/<sid>")
+def delete_set(gid, sid):
+    """Blendet einen Satz dauerhaft aus. Die erfassten Daten bleiben mit deleted=true erhalten."""
+    with locked():
+        data = load()
+        game = next((g for g in data["games"] if g["id"] == gid), None)
+        target = next((s for s in visible_sets(game) if s["id"] == sid), None) if game else None
+        if not target:
+            return jsonify(error="Satz nicht gefunden"), 404
+        if json_body().get("rev") != game["rev"]:
+            return jsonify(error="Das Spiel wurde inzwischen geändert. Ansicht wird neu geladen."), 409
+        target["deleted"] = True
+        game["rev"] += 1
+        save(data)
+    return jsonify(public_game(game))
 
 
 @app.errorhandler(413)
